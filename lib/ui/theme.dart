@@ -78,7 +78,12 @@ StudyTheme themeById(String? id) =>
 
 /// Builds the Material theme for a preset. Dark mode keeps the same seed
 /// so the dress-up color survives the switch.
-ThemeData buildStudyTheme(StudyTheme t, {required bool dark}) {
+ThemeData buildStudyTheme(
+  StudyTheme t, {
+  required bool dark,
+  int? customTextColor,
+  int? customBgColor,
+}) {
   final scheme = ColorScheme.fromSeed(
     seedColor: t.seed,
     brightness: dark ? Brightness.dark : Brightness.light,
@@ -86,7 +91,19 @@ ThemeData buildStudyTheme(StudyTheme t, {required bool dark}) {
   return ThemeData(
     colorScheme: scheme,
     useMaterial3: true,
-    scaffoldBackgroundColor: dark ? const Color(0xFF14161C) : t.background,
+    scaffoldBackgroundColor: customBgColor != null
+        ? Color(customBgColor)
+        : dark
+        ? const Color(0xFF14161C)
+        : t.background,
+    textTheme: customTextColor == null
+        ? null
+        : ThemeData(brightness: dark ? Brightness.dark : Brightness.light)
+              .textTheme
+              .apply(
+                bodyColor: Color(customTextColor),
+                displayColor: Color(customTextColor),
+              ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       elevation: 0,
@@ -94,7 +111,9 @@ ThemeData buildStudyTheme(StudyTheme t, {required bool dark}) {
       titleTextStyle: TextStyle(
         fontSize: 22,
         fontWeight: FontWeight.w800,
-        color: scheme.onSurface,
+        color: customTextColor != null
+            ? Color(customTextColor)
+            : scheme.onSurface,
         letterSpacing: 0.2,
       ),
     ),
@@ -115,7 +134,9 @@ ThemeData buildStudyTheme(StudyTheme t, {required bool dark}) {
       selectedColor: t.seed.withValues(alpha: 0.18),
       labelStyle: TextStyle(
         fontWeight: FontWeight.w600,
-        color: scheme.onSurface,
+        color: customTextColor != null
+            ? Color(customTextColor)
+            : scheme.onSurface,
       ),
       checkmarkColor: t.seed,
     ),

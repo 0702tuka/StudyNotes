@@ -617,6 +617,8 @@ class AppSettings {
     this.aiBaseUrl = 'https://api.openai.com/v1',
     this.weeklyGoalMinutes = 300,
     this.bgImagePath,
+    this.customTextColor,
+    this.customBgColor,
     this.bgOpacity = 0.35,
     this.lockEnabled = false,
     this.lockPinHash = '',
@@ -643,6 +645,8 @@ class AppSettings {
   String aiBaseUrl;
   int weeklyGoalMinutes;
   String? bgImagePath;
+  int? customTextColor;
+  int? customBgColor;
   double bgOpacity;
 
   /// App lock (off by default). Only a salted hash of the PIN is stored.
@@ -682,6 +686,8 @@ class AppSettings {
     'aiBaseUrl': aiBaseUrl,
     'weeklyGoalMinutes': weeklyGoalMinutes,
     'bgImagePath': bgImagePath,
+    'customTextColor': customTextColor,
+    'customBgColor': customBgColor,
     'bgOpacity': bgOpacity,
     'lockEnabled': lockEnabled,
     'lockPinHash': lockPinHash,
@@ -707,6 +713,8 @@ class AppSettings {
     aiBaseUrl: j['aiBaseUrl'] as String? ?? 'https://api.openai.com/v1',
     weeklyGoalMinutes: (j['weeklyGoalMinutes'] as num?)?.toInt() ?? 300,
     bgImagePath: j['bgImagePath'] as String?,
+    customTextColor: (j['customTextColor'] as num?)?.toInt(),
+    customBgColor: (j['customBgColor'] as num?)?.toInt(),
     bgOpacity: (j['bgOpacity'] as num?)?.toDouble() ?? 0.35,
     lockEnabled: j['lockEnabled'] as bool? ?? false,
     lockPinHash: j['lockPinHash'] as String? ?? '',

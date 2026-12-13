@@ -36,8 +36,18 @@ class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
     return MaterialApp(
       title: 'StudyNotes',
       debugShowCheckedModeBanner: false,
-      theme: buildStudyTheme(preset, dark: false),
-      darkTheme: buildStudyTheme(preset, dark: true),
+      theme: buildStudyTheme(
+        preset,
+        dark: false,
+        customTextColor: settings?.customTextColor,
+        customBgColor: settings?.customBgColor,
+      ),
+      darkTheme: buildStudyTheme(
+        preset,
+        dark: true,
+        customTextColor: settings?.customTextColor,
+        customBgColor: settings?.customBgColor,
+      ),
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       home: _unlocked == false
           ? LockScreen(onUnlocked: () => setState(() => _unlocked = true))

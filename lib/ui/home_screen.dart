@@ -9,6 +9,7 @@ import '../models/models.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import 'analytics_screen.dart';
+import 'color_palette.dart';
 import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'recording_screen.dart';
@@ -862,108 +863,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  Future<int?> _pickColor(int current) async {
-    const palette = [
-      0xFF4C7DD9,
-      0xFFE85D75,
-      0xFFF2A93B,
-      0xFF3FA46A,
-      0xFF7B61C9,
-      0xFF2E9BE6,
-      0xFFEF7AA0,
-      0xFF8A93A6,
-      0xFF26A6A0,
-      0xFFD32F2F,
-      0xFF5C6BC0,
-      0xFF9CCC65,
-      0xFFFFCA28,
-      0xFF8D6E63,
-      0xFF455A64,
-      0xFFAB47BC,
-      0xFFEC407A,
-      0xFF66BB6A,
-      0xFF42A5F5,
-      0xFF78909C,
-    ];
-    var r = (current >> 16) & 0xFF;
-    var g = (current >> 8) & 0xFF;
-    var b = current & 0xFF;
-    return showDialog<int>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('フォルダの色'),
-          content: SizedBox(
-            width: 320,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [
-                    for (final c in palette)
-                      InkWell(
-                        onTap: () => Navigator.pop(ctx, c),
-                        child: CircleAvatar(
-                          backgroundColor: Color(c),
-                          radius: 18,
-                          child: c == current
-                              ? const Icon(
-                                  Icons.check,
-                                  color: Colors.white,
-                                  size: 18,
-                                )
-                              : null,
-                        ),
-                      ),
-                  ],
-                ),
-                const SizedBox(height: 16),
-                Container(
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: Color.fromARGB(255, r, g, b),
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                for (final (label, value, set) in [
-                  ('赤', r, (int v) => r = v),
-                  ('緑', g, (int v) => g = v),
-                  ('青', b, (int v) => b = v),
-                ])
-                  Row(
-                    children: [
-                      SizedBox(width: 28, child: Text(label)),
-                      Expanded(
-                        child: Slider(
-                          value: value.toDouble(),
-                          min: 0,
-                          max: 255,
-                          onChanged: (v) => setLocal(() => set(v.round())),
-                        ),
-                      ),
-                      SizedBox(width: 36, child: Text('$value')),
-                    ],
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('キャンセル'),
-            ),
-            FilledButton(
-              onPressed: () =>
-                  Navigator.pop(ctx, Color.fromARGB(255, r, g, b).toARGB32()),
-              child: const Text('この色にする'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+  Future<int?> _pickColor(int current) =>
+      showColorPalette(context, title: 'フォルダの色', current: current);
 
   Future<void> _folderMenu(Folder folder) async {
     final action = await showModalBottomSheet<String>(

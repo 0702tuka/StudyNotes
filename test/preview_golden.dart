@@ -103,9 +103,17 @@ void main() {
     ],
     child: MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: buildStudyTheme(themeById('sakura'), dark: false).copyWith(
-        textTheme: ThemeData.light().textTheme.apply(fontFamily: 'NotoSansJP'),
-      ),
+      theme:
+          buildStudyTheme(
+            themeById('sakura'),
+            dark: false,
+            customTextColor: library.settings.customTextColor,
+            customBgColor: library.settings.customBgColor,
+          ).copyWith(
+            textTheme: ThemeData.light().textTheme.apply(
+              fontFamily: 'NotoSansJP',
+            ),
+          ),
       home: home,
     ),
   );
@@ -143,6 +151,16 @@ void main() {
       EditorScreen(noteId: mathNote.id),
       'goldens/ipad_editor.png',
     );
+    library.settings.customBgColor = 0xFFFFF0F5;
+    library.settings.customTextColor = 0xFF6A3D5C;
+    await shot(
+      tester,
+      const Size(1440, 900),
+      const HomeScreen(),
+      'goldens/custom_colors.png',
+    );
+    library.settings.customBgColor = null;
+    library.settings.customTextColor = null;
     await shot(
       tester,
       const Size(820, 1180),

@@ -15,6 +15,7 @@ import '../services/pencilkit.dart';
 import '../services/sync_service.dart';
 import '../services/pin_lock.dart';
 import 'lock_screen.dart';
+import 'color_palette.dart';
 import 'theme.dart';
 
 class SettingsScreen extends ConsumerWidget {
@@ -83,6 +84,63 @@ class SettingsScreen extends ConsumerWidget {
                   ),
               ],
             ),
+          ),
+          const _Header('文字・背景の色'),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: Color(s.customTextColor ?? 0xFF212121),
+              radius: 14,
+            ),
+            title: const Text('文字の色'),
+            subtitle: Text(s.customTextColor == null ? 'テーマの色' : 'カスタム'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (s.customTextColor != null)
+                  IconButton(
+                    tooltip: 'テーマの色に戻す',
+                    icon: const Icon(Icons.restart_alt),
+                    onPressed: () => update(() => s.customTextColor = null),
+                  ),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+            onTap: () async {
+              final picked = await showColorPalette(
+                context,
+                title: '文字の色',
+                current: s.customTextColor ?? 0xFF212121,
+              );
+              if (picked != null) update(() => s.customTextColor = picked);
+            },
+          ),
+          ListTile(
+            leading: CircleAvatar(
+              backgroundColor: Color(s.customBgColor ?? 0xFFF2F9FF),
+              radius: 14,
+            ),
+            title: const Text('背景の色'),
+            subtitle: Text(s.customBgColor == null ? 'テーマの色' : 'カスタム'),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (s.customBgColor != null)
+                  IconButton(
+                    tooltip: 'テーマの色に戻す',
+                    icon: const Icon(Icons.restart_alt),
+                    onPressed: () => update(() => s.customBgColor = null),
+                  ),
+                const Icon(Icons.chevron_right),
+              ],
+            ),
+            onTap: () async {
+              final picked = await showColorPalette(
+                context,
+                title: '背景の色',
+                current: s.customBgColor ?? 0xFFF2F9FF,
+              );
+              if (picked != null) update(() => s.customBgColor = picked);
+            },
           ),
           const _Header('背景画像'),
           ListTile(
