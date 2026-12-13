@@ -9,6 +9,11 @@ import 'dart:math' as math;
 
 import 'package:studynote/services/pin_lock.dart';
 import 'package:studynote/services/storage.dart';
+import 'package:studynote/ui/calculator.dart';
+import 'package:studynote/services/alarm_service.dart';
+import 'package:studynote/ui/exam_screen.dart';
+import 'package:studynote/ui/ruler.dart';
+import 'package:flutter/material.dart' show Offset;
 
 void main() {
   group('models', () {
@@ -322,5 +327,208 @@ void main() {
     expect(old.settings.lockPinHash, '');
     expect(old.settings.shapeSnapEnabled, isTrue);
     expect(old.settings.pencilKitEnabled, isFalse);
+  });
+
+  group('calculator', () {
+    test('arithmetic, parentheses, percent', () {
+      expect(evaluateExpression('1+2*3'), 7);
+      expect(evaluateExpression('(1+2)*3'), 9);
+      expect(evaluateExpression('10÷4'), 2.5);
+      expect(evaluateExpression('-3+5'), 2);
+      expect(evaluateExpression('200*10%'), 20);
+      expect(evaluateExpression('1.5×2'), 3);
+      expect(formatCalcResult(0.1 + 0.2), '0.3');
+      expect(formatCalcResult(3.0), '3');
+    });
+    test('bad input throws', () {
+      expect(() => evaluateExpression('1/0'), throwsFormatException);
+      expect(() => evaluateExpression('(1+2'), throwsFormatException);
+      expect(() => evaluateExpression(''), throwsFormatException);
+      expect(() => evaluateExpression('1+'), throwsFormatException);
+    });
+  });
+
+  test('TextItem erasable/font JSON round-trip and old defaults', () {
+    final t = TextItem(
+      x: 1,
+      y: 2,
+      text: '字',
+      erasable: false,
+      fontFamily: 'mincho',
+    );
+    final restored = TextItem.fromJson(t.toJson());
+    expect(restored.erasable, isFalse);
+    expect(restored.fontFamily, 'mincho');
+    final old = TextItem.fromJson({'x': 0, 'y': 0, 'text': '旧'});
+    expect(old.erasable, isTrue);
+    expect(old.fontFamily, isNull);
+  });
+
+  test('history restores texts (eraser undo)', () {
+    final h = StrokeHistory();
+    final text = TextItem(x: 0, y: 0, text: '消えた');
+    h.push([], texts: [text]);
+    final strokes = h.undo([], currentTexts: []);
+    expect(strokes, isEmpty);
+    expect(h.restoredTexts!.single.text, '消えた');
+    h.redo([], currentTexts: h.restoredTexts);
+    expect(h.restoredTexts, isEmpty);
+  });
+
+  test('ruler edge projection snaps onto the line', () {
+    const g = RulerGeometry(center: Offset(200, 100), angle: 0, length: 300);
+    // Top edge is y = 100 - 28 = 72.
+    expect(g.distanceToEdge(const Offset(200, 80)), closeTo(8, 0.001));
+    final snapped = g.projectOntoEdge(const Offset(240, 90));
+    expect(snapped.dy, closeTo(72, 0.001));
+    expect(snapped.dx, closeTo(240, 0.001));
+    // Beyond the end clamps to the segment.
+    expect(g.projectOntoEdge(const Offset(999, 72)).dx, closeTo(350, 0.001));
+  });
+
+  test('calendar grid is 6 Sunday-first weeks covering the month', () {
+    final days = calendarGridDays(2026, 12);
+    expect(days.length, 42);
+    expect(days.first.weekday, DateTime.sunday);
+    expect(days.where((d) => d.month == 12).length, 31);
+    expect(sameDay(DateTime(2026, 12, 14, 23), DateTime(2026, 12, 14)), isTrue);
+    // Feb 2027 starts on Monday -> grid starts Jan 31 (Sunday).
+    final feb = calendarGridDays(2027, 2);
+    expect(feb.first, DateTime(2027, 1, 31));
+    expect(feb.where((d) => d.month == 2).length, 28);
+  });
+
+  test('next alarm time rolls to tomorrow after the set time', () {
+    expect(
+      nextAlarmTime(DateTime(2026, 12, 14, 6, 30), 7, 0),
+      DateTime(2026, 12, 14, 7, 0),
+    );
+    expect(
+      nextAlarmTime(DateTime(2026, 12, 14, 7, 0), 7, 0),
+      DateTime(2026, 12, 15, 7, 0),
+    );
+    expect(
+      nextAlarmTime(DateTime(2026, 12, 14, 23, 0), 7, 30),
+      DateTime(2026, 12, 15, 7, 30),
+    );
+    expect(alarmRemainingLabel(DateTime(2026, 12, 14, 6, 30), 7, 0), 'あと 30分');
+    expect(alarmSounds.length, greaterThanOrEqualTo(10));
+    expect(alarmSoundById('nope').id, alarmSounds.first.id);
+  });
+
+  test('kept colors, alarm settings and task date round-trip', () {
+    final settings = AppSettings(
+      keptPenColors: [1, 2, 3, 4, 5],
+      alarmEnabled: true,
+      alarmHour: 6,
+      alarmMinute: 45,
+      alarmSoundId: 'bell',
+    );
+    final restored = AppSettings.fromJson(settings.toJson());
+    expect(restored.keptPenColors, [1, 2, 3, 4, 5]);
+    expect(restored.alarmEnabled, isTrue);
+    expect(restored.alarmHour, 6);
+    expect(restored.alarmMinute, 45);
+    expect(restored.alarmSoundId, 'bell');
+    // Old JSON without the new fields gets defaults.
+    final old = AppSettings.fromJson({});
+    expect(old.keptPenColors, defaultKeptPenColors);
+    expect(old.alarmEnabled, isFalse);
+    expect(old.alarmSoundId, 'chime');
+
+    final task = StudyTask(title: 'ワーク', date: DateTime(2026, 12, 20));
+    expect(StudyTask.fromJson(task.toJson()).date, DateTime(2026, 12, 20));
+    expect(StudyTask.fromJson({'title': 'x'}).date, isNull);
+  });
+
+  test('weekly event dates cover chosen weekdays within the range', () {
+    // 2026-12-14 is a Monday.
+    final mondays = weeklyEventDates(
+      weekdays: {DateTime.monday},
+      start: DateTime(2026, 12, 14),
+      end: DateTime(2027, 1, 11),
+    );
+    expect(mondays, [
+      DateTime(2026, 12, 14),
+      DateTime(2026, 12, 21),
+      DateTime(2026, 12, 28),
+      DateTime(2027, 1, 4),
+      DateTime(2027, 1, 11),
+    ]);
+    // Multiple weekdays, range starting mid-week, inclusive both ends.
+    final tueThu = weeklyEventDates(
+      weekdays: {DateTime.tuesday, DateTime.thursday},
+      start: DateTime(2026, 12, 16), // Wednesday
+      end: DateTime(2026, 12, 24), // Thursday
+    );
+    expect(tueThu, [
+      DateTime(2026, 12, 17),
+      DateTime(2026, 12, 22),
+      DateTime(2026, 12, 24),
+    ]);
+    // Time parts are ignored; single matching day works.
+    expect(
+      weeklyEventDates(
+        weekdays: {DateTime.sunday},
+        start: DateTime(2026, 12, 13, 23, 59),
+        end: DateTime(2026, 12, 13, 0, 1),
+      ),
+      [DateTime(2026, 12, 13)],
+    );
+    // No weekday / inverted range / no match -> empty.
+    expect(
+      weeklyEventDates(
+        weekdays: {},
+        start: DateTime(2026, 12, 14),
+        end: DateTime(2026, 12, 31),
+      ),
+      isEmpty,
+    );
+    expect(
+      weeklyEventDates(
+        weekdays: {DateTime.monday},
+        start: DateTime(2026, 12, 21),
+        end: DateTime(2026, 12, 14),
+      ),
+      isEmpty,
+    );
+    expect(
+      weeklyEventDates(
+        weekdays: {DateTime.friday},
+        start: DateTime(2026, 12, 14),
+        end: DateTime(2026, 12, 17),
+      ),
+      isEmpty,
+    );
+  });
+
+  test('schedule event JSON round-trip and old library compatibility', () {
+    final event = ScheduleEvent(
+      title: '塾・数学',
+      date: DateTime(2026, 12, 14),
+      startMinutes: 16 * 60 + 30,
+      subject: '数学',
+      colorValue: 0xFF4C7DD9,
+      memo: 'テキスト持参',
+      repeatGroupId: 'group1',
+    );
+    final restored = ScheduleEvent.fromJson(event.toJson());
+    expect(restored.title, '塾・数学');
+    expect(restored.date, DateTime(2026, 12, 14));
+    expect(restored.startMinutes, 990);
+    expect(restored.timeLabel, '16:30');
+    expect(restored.subject, '数学');
+    expect(restored.colorValue, 0xFF4C7DD9);
+    expect(restored.memo, 'テキスト持参');
+    expect(restored.repeatGroupId, 'group1');
+    // All-day event omits optional fields.
+    final allDay = ScheduleEvent(title: '部活', date: DateTime(2026, 12, 15));
+    expect(allDay.timeLabel, '終日');
+    expect(allDay.toJson().containsKey('startMinutes'), isFalse);
+    expect(ScheduleEvent.fromJson(allDay.toJson()).repeatGroupId, isNull);
+    // Library saved before events existed loads with an empty list.
+    expect(Library.fromJson({'version': 1}).events, isEmpty);
+    final lib = Library(events: [event]);
+    expect(Library.fromJson(lib.toJson()).events.single.id, event.id);
   });
 }

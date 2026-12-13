@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import 'services/library_provider.dart';
+import 'ui/alarm_watcher.dart';
 import 'ui/home_screen.dart';
 import 'ui/lock_screen.dart';
 import 'ui/theme.dart';
@@ -21,6 +22,7 @@ class StudyNotesApp extends ConsumerStatefulWidget {
 }
 
 class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
+  final _navigatorKey = GlobalKey<NavigatorState>();
   // Decided once, when the library first loads, so turning the lock on in
   // settings does not immediately lock the current session.
   bool? _unlocked;
@@ -34,6 +36,7 @@ class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
     final dark = settings?.darkMode ?? false;
     final preset = themeById(settings?.themeId);
     return MaterialApp(
+      navigatorKey: _navigatorKey,
       title: 'StudyNotes',
       debugShowCheckedModeBanner: false,
       theme: buildStudyTheme(
@@ -49,9 +52,12 @@ class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
         customBgColor: settings?.customBgColor,
       ),
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
-      home: _unlocked == false
-          ? LockScreen(onUnlocked: () => setState(() => _unlocked = true))
-          : const HomeScreen(),
+      home: AlarmWatcher(
+        navigatorKey: _navigatorKey,
+        child: _unlocked == false
+            ? LockScreen(onUnlocked: () => setState(() => _unlocked = true))
+            : const HomeScreen(),
+      ),
     );
   }
 }

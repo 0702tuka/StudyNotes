@@ -35,6 +35,7 @@ class LibraryNotifier extends Notifier<Library?> {
       sessions: lib.sessions,
       exams: lib.exams,
       tasks: lib.tasks,
+      events: lib.events,
       recordings: lib.recordings,
       cardUnits: lib.cardUnits,
       cardSubjects: lib.cardSubjects,

@@ -54,7 +54,12 @@ enum PenType {
     _ => 1.0,
   };
 
-  double get widthMultiplier => this == PenType.highlighter ? 4.0 : 1.0;
+  double get widthMultiplier => switch (this) {
+    PenType.highlighter => 4.0,
+    // Mechanical pencil: fine, even line (contrast with grainy pencil).
+    PenType.mechanical => 0.8,
+    _ => 1.0,
+  };
 
   static PenType fromName(String? n) =>
       PenType.values.firstWhere((e) => e.name == n, orElse: () => PenType.ball);
@@ -197,6 +202,8 @@ class TextItem {
     this.size = 20,
     this.colorValue = 0xFF1A1A2E,
     this.bold = false,
+    this.erasable = true,
+    this.fontFamily,
   }) : id = id ?? newId();
   final String id;
   double x, y;
@@ -204,6 +211,26 @@ class TextItem {
   double size;
   int colorValue;
   bool bold;
+
+  /// Whether the eraser tools can delete this text box (long-press menu
+  /// toggles it; protected texts survive erasing).
+  bool erasable;
+
+  /// Font key from the editor's font list (null = standard). Stored as a
+  /// key, not a platform font name, so data stays portable.
+  String? fontFamily;
+
+  TextItem copy() => TextItem(
+    id: id,
+    x: x,
+    y: y,
+    text: text,
+    size: size,
+    colorValue: colorValue,
+    bold: bold,
+    erasable: erasable,
+    fontFamily: fontFamily,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -213,6 +240,8 @@ class TextItem {
     'size': size,
     'color': colorValue,
     'bold': bold,
+    'erasable': erasable,
+    if (fontFamily != null) 'font': fontFamily,
   };
   factory TextItem.fromJson(Map<String, dynamic> j) => TextItem(
     id: j['id'] as String?,
@@ -222,6 +251,8 @@ class TextItem {
     size: (j['size'] as num?)?.toDouble() ?? 20,
     colorValue: (j['color'] as num?)?.toInt() ?? 0xFF1A1A2E,
     bold: j['bold'] as bool? ?? false,
+    erasable: j['erasable'] as bool? ?? true,
+    fontFamily: j['font'] as String?,
   );
 }
 
@@ -635,6 +666,15 @@ class StudySession {
   );
 }
 
+/// Default 5 pen colors shown in the editor toolbar.
+const defaultKeptPenColors = <int>[
+  0xFF1A1A2E,
+  0xFFE05252,
+  0xFF4C7DD9,
+  0xFF2FA36B,
+  0xFFFFD93B,
+];
+
 class AppSettings {
   AppSettings({
     this.darkMode = false,
@@ -662,7 +702,12 @@ class AppSettings {
     this.syncUrl = '',
     this.syncAnonKey = '',
     this.lastSyncAt,
-  });
+    List<int>? keptPenColors,
+    this.alarmEnabled = false,
+    this.alarmHour = 7,
+    this.alarmMinute = 0,
+    this.alarmSoundId = 'chime',
+  }) : keptPenColors = keptPenColors ?? [...defaultKeptPenColors];
   bool darkMode;
 
   /// false = finger scrolls/zooms, stylus draws (recommended with a pen).
@@ -705,6 +750,17 @@ class AppSettings {
   String syncAnonKey;
   DateTime? lastSyncAt;
 
+  /// The 5 pen colors kept in the editor toolbar (ARGB values).
+  List<int> keptPenColors;
+
+  /// Daily study alarm (off by default). Fires while the app is running.
+  bool alarmEnabled;
+  int alarmHour;
+  int alarmMinute;
+
+  /// Id of the chosen alarm sound (see alarm_service.dart).
+  String alarmSoundId;
+
   Map<String, dynamic> toJson() => {
     'darkMode': darkMode,
     'fingerDraws': fingerDraws,
@@ -731,6 +787,11 @@ class AppSettings {
     'syncUrl': syncUrl,
     'syncAnonKey': syncAnonKey,
     if (lastSyncAt != null) 'lastSyncAt': lastSyncAt!.toIso8601String(),
+    'keptPenColors': keptPenColors,
+    'alarmEnabled': alarmEnabled,
+    'alarmHour': alarmHour,
+    'alarmMinute': alarmMinute,
+    'alarmSoundId': alarmSoundId,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -758,6 +819,13 @@ class AppSettings {
     syncUrl: j['syncUrl'] as String? ?? '',
     syncAnonKey: j['syncAnonKey'] as String? ?? '',
     lastSyncAt: DateTime.tryParse(j['lastSyncAt'] as String? ?? ''),
+    keptPenColors: (j['keptPenColors'] as List?)
+        ?.map((e) => (e as num).toInt())
+        .toList(),
+    alarmEnabled: j['alarmEnabled'] as bool? ?? false,
+    alarmHour: (j['alarmHour'] as num?)?.toInt() ?? 7,
+    alarmMinute: (j['alarmMinute'] as num?)?.toInt() ?? 0,
+    alarmSoundId: j['alarmSoundId'] as String? ?? 'chime',
   );
 }
 
@@ -770,6 +838,7 @@ class Recording {
     required this.createdAt,
     this.seconds = 0,
     this.transcript = '',
+    this.minutes = '',
   }) : id = id ?? newId();
   final String id;
   String title;
@@ -779,6 +848,9 @@ class Recording {
 
   /// Speech-to-text result, filled in on demand (empty until transcribed).
   String transcript;
+
+  /// AI-formatted meeting minutes (議事録), empty until generated.
+  String minutes;
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
@@ -786,6 +858,7 @@ class Recording {
     'createdAt': createdAt.toIso8601String(),
     'seconds': seconds,
     'transcript': transcript,
+    'minutes': minutes,
   };
   factory Recording.fromJson(Map<String, dynamic> j) => Recording(
     id: j['id'] as String?,
@@ -795,6 +868,7 @@ class Recording {
         DateTime.tryParse(j['createdAt'] as String? ?? '') ?? DateTime.now(),
     seconds: (j['seconds'] as num?)?.toInt() ?? 0,
     transcript: j['transcript'] as String? ?? '',
+    minutes: j['minutes'] as String? ?? '',
   );
 }
 
@@ -840,6 +914,7 @@ class StudyTask {
     this.examId,
     this.subject = 'その他',
     this.done = false,
+    this.date,
   }) : id = id ?? newId();
   final String id;
   String title;
@@ -847,12 +922,16 @@ class StudyTask {
   String subject;
   bool done;
 
+  /// Optional day this task is planned for (shown on the calendar).
+  DateTime? date;
+
   Map<String, dynamic> toJson() => {
     'id': id,
     'title': title,
     'examId': examId,
     'subject': subject,
     'done': done,
+    if (date != null) 'date': date!.toIso8601String(),
   };
   factory StudyTask.fromJson(Map<String, dynamic> j) => StudyTask(
     id: j['id'] as String?,
@@ -860,7 +939,89 @@ class StudyTask {
     examId: j['examId'] as String?,
     subject: j['subject'] as String? ?? 'その他',
     done: j['done'] as bool? ?? false,
+    date: DateTime.tryParse(j['date'] as String? ?? ''),
   );
+}
+
+/// A calendar schedule entry (lesson, cram school, club, ...), shown on
+/// the calendar together with exams and dated tasks.
+class ScheduleEvent {
+  ScheduleEvent({
+    String? id,
+    required this.title,
+    required this.date,
+    this.startMinutes,
+    this.subject = 'その他',
+    this.colorValue,
+    this.memo = '',
+    this.repeatGroupId,
+  }) : id = id ?? newId();
+  final String id;
+  String title;
+
+  /// The day of the event (time part is ignored).
+  DateTime date;
+
+  /// Start time as minutes since midnight, or null for all-day.
+  int? startMinutes;
+  String subject;
+
+  /// Display color; null falls back to the subject color.
+  int? colorValue;
+  String memo;
+
+  /// Events created together by the weekly-repeat form share this id so
+  /// the whole series can be deleted at once. Null for one-off events.
+  String? repeatGroupId;
+
+  String get timeLabel {
+    final m = startMinutes;
+    if (m == null) return '終日';
+    final h = (m ~/ 60).toString().padLeft(2, '0');
+    final min = (m % 60).toString().padLeft(2, '0');
+    return '$h:$min';
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'title': title,
+    'date': date.toIso8601String(),
+    if (startMinutes != null) 'startMinutes': startMinutes,
+    'subject': subject,
+    if (colorValue != null) 'colorValue': colorValue,
+    'memo': memo,
+    if (repeatGroupId != null) 'repeatGroupId': repeatGroupId,
+  };
+  factory ScheduleEvent.fromJson(Map<String, dynamic> j) => ScheduleEvent(
+    id: j['id'] as String?,
+    title: j['title'] as String? ?? '予定',
+    date: DateTime.tryParse(j['date'] as String? ?? '') ?? DateTime.now(),
+    startMinutes: (j['startMinutes'] as num?)?.toInt(),
+    subject: j['subject'] as String? ?? 'その他',
+    colorValue: (j['colorValue'] as num?)?.toInt(),
+    memo: j['memo'] as String? ?? '',
+    repeatGroupId: j['repeatGroupId'] as String?,
+  );
+}
+
+/// Days in [start]..[end] (inclusive) whose weekday is in [weekdays]
+/// (DateTime.monday .. DateTime.sunday), as date-only values, ascending.
+/// Empty when the range is inverted or no weekday is selected.
+List<DateTime> weeklyEventDates({
+  required Set<int> weekdays,
+  required DateTime start,
+  required DateTime end,
+}) {
+  if (weekdays.isEmpty) return const [];
+  var day = DateTime(start.year, start.month, start.day);
+  final last = DateTime(end.year, end.month, end.day);
+  if (last.isBefore(day)) return const [];
+  final result = <DateTime>[];
+  while (!day.isAfter(last)) {
+    if (weekdays.contains(day.weekday)) result.add(day);
+    day = day.add(const Duration(days: 1));
+  }
+  return result;
 }
 
 /// Empty unit folder for flashcards (subject > unit hierarchy).
@@ -886,6 +1047,7 @@ class Library {
     List<StudySession>? sessions,
     List<Exam>? exams,
     List<StudyTask>? tasks,
+    List<ScheduleEvent>? events,
     List<Recording>? recordings,
     List<CardUnit>? cardUnits,
     List<String>? cardSubjects,
@@ -896,6 +1058,7 @@ class Library {
        sessions = sessions ?? [],
        exams = exams ?? [],
        tasks = tasks ?? [],
+       events = events ?? [],
        recordings = recordings ?? [],
        cardUnits = cardUnits ?? [],
        cardSubjects = cardSubjects ?? [],
@@ -907,6 +1070,7 @@ class Library {
   final List<StudySession> sessions;
   final List<Exam> exams;
   final List<StudyTask> tasks;
+  final List<ScheduleEvent> events;
   final List<Recording> recordings;
   final List<CardUnit> cardUnits;
   final List<String> cardSubjects;
@@ -920,6 +1084,7 @@ class Library {
     'sessions': sessions.map((s) => s.toJson()).toList(),
     'exams': exams.map((e) => e.toJson()).toList(),
     'tasks': tasks.map((t) => t.toJson()).toList(),
+    'events': events.map((e) => e.toJson()).toList(),
     'recordings': recordings.map((r) => r.toJson()).toList(),
     'cardUnits': cardUnits.map((u) => u.toJson()).toList(),
     'cardSubjects': cardSubjects,
@@ -944,6 +1109,9 @@ class Library {
         .toList(),
     tasks: ((j['tasks'] as List?) ?? [])
         .map((e) => StudyTask.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    events: ((j['events'] as List?) ?? [])
+        .map((e) => ScheduleEvent.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     recordings: ((j['recordings'] as List?) ?? [])
         .map((e) => Recording.fromJson(Map<String, dynamic>.from(e as Map)))

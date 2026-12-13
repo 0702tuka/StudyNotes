@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../ink/ink_engine.dart';
 import '../models/models.dart';
+import 'text_fonts.dart';
 
 /// Renders paper templates (ruled/grid/dots/cornell/manuscript/english/
 /// staff/coordinate/flashcard/planner) inside [rect].
@@ -286,14 +287,7 @@ class PagePainter extends CustomPainter {
         continue;
       }
       final tp = TextPainter(
-        text: TextSpan(
-          text: t.text,
-          style: TextStyle(
-            color: Color(t.colorValue),
-            fontSize: t.size,
-            fontWeight: t.bold ? FontWeight.bold : FontWeight.normal,
-          ),
-        ),
+        text: TextSpan(text: t.text, style: textItemStyle(t)),
         textDirection: TextDirection.ltr,
       )..layout(maxWidth: (size.width - t.x).clamp(40, double.infinity));
       tp.paint(canvas, Offset(t.x, t.y));

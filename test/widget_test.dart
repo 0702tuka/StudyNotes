@@ -119,6 +119,98 @@ void main() {
     expect(note.pages.single.texts, isEmpty);
     await tester.pump(const Duration(milliseconds: 800));
   });
+
+  testWidgets('eraser deletes erasable text, undo restores it', (tester) async {
+    note.pages.single.texts.add(
+      TextItem(x: 300, y: 470, text: '消したい文字', size: 24),
+    );
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.auto_fix_off));
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorScreen));
+    final gesture = await tester.startGesture(
+      center - const Offset(30, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.texts, isEmpty);
+    await tester.tap(find.byIcon(Icons.undo));
+    await tester.pump();
+    expect(note.pages.single.texts.single.text, '消したい文字');
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('protected text survives the eraser', (tester) async {
+    note.pages.single.texts.add(
+      TextItem(x: 300, y: 470, text: '守る文字', size: 24, erasable: false),
+    );
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.layers_clear));
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorScreen));
+    final gesture = await tester.startGesture(
+      center - const Offset(30, 0),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(60, 0));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.texts.single.text, '守る文字');
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('calculator result can be pasted onto the page', (tester) async {
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.calculate_outlined));
+    await tester.pumpAndSettle();
+    expect(find.text('計算機'), findsOneWidget);
+    Finder key(String label) => find.descendant(
+      of: find.byType(AlertDialog),
+      matching: find.text(label),
+    );
+    await tester.tap(key('1'));
+    await tester.tap(key('+'));
+    await tester.tap(key('2'));
+    await tester.tap(key('='));
+    await tester.pump();
+    expect(find.text('= 3'), findsOneWidget);
+    await tester.tap(find.text('ページに貼る'));
+    await tester.pumpAndSettle();
+    expect(note.pages.single.texts.single.text, '1+2 = 3');
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('ruler toggles from the toolbar', (tester) async {
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.straighten));
+    await tester.pump();
+    // Ruler is drawn (its painter is in the tree) and can be hidden again.
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CustomPaint &&
+            w.painter.runtimeType.toString() == 'RulerPainter',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.byIcon(Icons.straighten));
+    await tester.pump();
+    expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is CustomPaint &&
+            w.painter.runtimeType.toString() == 'RulerPainter',
+      ),
+      findsNothing,
+    );
+    await tester.pump(const Duration(milliseconds: 800));
+  });
 }
 
 class _SeededNotifier extends LibraryNotifier {

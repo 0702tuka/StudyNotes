@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
+import '../services/alarm_service.dart';
 import '../services/library_provider.dart';
 
 enum _Mode { pomodoro, countdown, stopwatch }
@@ -26,6 +27,18 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
   bool _running = false;
   Timer? _timer;
   DateTime? _startedAt;
+
+  /// Ticks every second so the alarm remaining time stays fresh.
+  Timer? _clock;
+  bool _previewing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _clock = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() {});
+    });
+  }
 
   int get _total => _mode == _Mode.stopwatch
       ? 0
@@ -69,6 +82,9 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
           if (_remaining <= 0) {
             HapticFeedback.heavyImpact();
             if (_mode == _Mode.pomodoro) {
+              final soundId =
+                  ref.read(libraryProvider)?.settings.alarmSoundId ?? 'chime';
+              AlarmPlayer.instance.play(soundId, loop: false);
               _onBreak = !_onBreak;
               _remaining = (_onBreak ? _breakMinutes : _focusMinutes) * 60;
               ScaffoldMessenger.of(context).showSnackBar(
@@ -79,11 +95,34 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
               _running = false;
               _remaining = 0;
               _saveSession();
+              _ringCountdownDone();
             }
           }
         }
       });
     });
+  }
+
+  Future<void> _ringCountdownDone() async {
+    final soundId = ref.read(libraryProvider)?.settings.alarmSoundId ?? 'chime';
+    await AlarmPlayer.instance.play(soundId, loop: true);
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.timer_off_outlined, size: 44),
+        title: const Text('時間になりました'),
+        content: const Text('カウントダウンが終わりました。お疲れさま！'),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('停止'),
+          ),
+        ],
+      ),
+    );
+    await AlarmPlayer.instance.stop();
   }
 
   void _saveSession() {
@@ -109,6 +148,8 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
   @override
   void dispose() {
     _timer?.cancel();
+    _clock?.cancel();
+    if (_previewing) AlarmPlayer.instance.stop();
     super.dispose();
   }
 
@@ -277,6 +318,8 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
               ),
           ],
           const SizedBox(height: 28),
+          _alarmCard(lib),
+          const SizedBox(height: 28),
           const Text(
             '学習記録',
             style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
@@ -343,6 +386,176 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
         ],
       ),
     );
+  }
+
+  Widget _alarmCard(Library lib) {
+    final settings = lib.settings;
+    final notifier = ref.read(libraryProvider.notifier);
+    final hh = settings.alarmHour.toString().padLeft(2, '0');
+    final mm = settings.alarmMinute.toString().padLeft(2, '0');
+    final sound = alarmSoundById(settings.alarmSoundId);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.alarm),
+                const SizedBox(width: 8),
+                const Text(
+                  'アラーム',
+                  style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                ),
+                const Spacer(),
+                Switch(
+                  value: settings.alarmEnabled,
+                  onChanged: (v) =>
+                      notifier.mutate((l) => l.settings.alarmEnabled = v),
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                TextButton(
+                  onPressed: () async {
+                    final picked = await showTimePicker(
+                      context: context,
+                      initialTime: TimeOfDay(
+                        hour: settings.alarmHour,
+                        minute: settings.alarmMinute,
+                      ),
+                    );
+                    if (picked != null) {
+                      notifier.mutate((l) {
+                        l.settings.alarmHour = picked.hour;
+                        l.settings.alarmMinute = picked.minute;
+                        l.settings.alarmEnabled = true;
+                      });
+                    }
+                  },
+                  child: Text(
+                    '$hh:$mm',
+                    style: TextStyle(
+                      fontSize: 40,
+                      fontWeight: FontWeight.w800,
+                      color: settings.alarmEnabled
+                          ? null
+                          : Theme.of(context).disabledColor,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    settings.alarmEnabled
+                        ? '${alarmRemainingLabel(DateTime.now(), settings.alarmHour, settings.alarmMinute)}に鳴ります（アプリ起動中）'
+                        : '好きな時刻に設定できます',
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Row(
+              children: [
+                const Icon(Icons.music_note_outlined, size: 20),
+                const SizedBox(width: 6),
+                Text('音：${sound.name}'),
+                const Spacer(),
+                OutlinedButton.icon(
+                  onPressed: () => _pickAlarmSound(lib),
+                  icon: const Icon(Icons.library_music_outlined),
+                  label: const Text('音を選ぶ・試聴'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickAlarmSound(Library lib) async {
+    final notifier = ref.read(libraryProvider.notifier);
+    var selected = lib.settings.alarmSoundId;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'アラーム音',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    const Spacer(),
+                    FilledButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('完了'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final sound in alarmSounds)
+                        ListTile(
+                          leading: Icon(
+                            selected == sound.id
+                                ? Icons.check_circle
+                                : Icons.circle_outlined,
+                            color: selected == sound.id
+                                ? Theme.of(ctx).colorScheme.primary
+                                : null,
+                          ),
+                          title: Text(sound.name),
+                          trailing: IconButton(
+                            tooltip: '試聴',
+                            icon: const Icon(Icons.play_arrow),
+                            onPressed: () {
+                              _previewing = true;
+                              AlarmPlayer.instance.play(sound.id, loop: false);
+                            },
+                          ),
+                          onTap: () {
+                            setLocal(() => selected = sound.id);
+                            notifier.mutate(
+                              (l) => l.settings.alarmSoundId = sound.id,
+                            );
+                            _previewing = true;
+                            AlarmPlayer.instance.play(sound.id, loop: false);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    if (_previewing) {
+      await AlarmPlayer.instance.stop();
+      _previewing = false;
+    }
   }
 
   Widget _statCard(String label, int seconds) {

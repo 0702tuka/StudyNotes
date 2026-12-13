@@ -9,6 +9,7 @@ import 'package:record/record.dart';
 import '../models/models.dart';
 import '../services/ai_service.dart';
 import '../services/library_provider.dart';
+import 'recording_actions.dart';
 
 /// Class recording. Recording only starts on explicit user action and the
 /// recording state is always visible (school rules / permission premise).
@@ -43,35 +44,18 @@ class _RecordingScreenState extends ConsumerState<RecordingScreen> {
       setState(() => _recording = false);
       if (path != null) {
         final now = _startedAt ?? DateTime.now();
-        ref.read(libraryProvider.notifier).mutate((lib) {
-          lib.recordings.insert(
-            0,
-            Recording(
-              title:
-                  '録音 ${now.month}/${now.day} ${now.hour}:${now.minute.toString().padLeft(2, '0')}',
-              path: path,
-              createdAt: now,
-              seconds: _elapsed,
-            ),
-          );
-        });
-      }
-      return;
-    }
-    if (!await _recorder.hasPermission()) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('マイクの許可が必要です。端末の設定で許可してください')),
+        saveRecording(
+          ref,
+          title: '録音 ${fmtClock(now)}',
+          path: path,
+          startedAt: now,
+          seconds: _elapsed,
         );
       }
       return;
     }
-    final storage = ref.read(storageProvider);
-    final root = await storage.root();
-    final dir = Directory('${root.path}/recordings');
-    await dir.create(recursive: true);
-    final path = '${dir.path}/rec_${DateTime.now().millisecondsSinceEpoch}.m4a';
-    await _recorder.start(const RecordConfig(), path: path);
+    final path = await beginRecording(context, ref, _recorder);
+    if (path == null) return;
     _startedAt = DateTime.now();
     setState(() {
       _recording = true;
@@ -265,7 +249,8 @@ class _RecordingScreenState extends ConsumerState<RecordingScreen> {
                           title: Text(r.title),
                           subtitle: Text(
                             '${r.createdAt.month}/${r.createdAt.day} ・ ${_fmt(r.seconds)}'
-                            '${r.transcript.isNotEmpty ? ' ・ 文字起こし済み' : ''}',
+                            '${r.transcript.isNotEmpty ? ' ・ 文字起こし済み' : ''}'
+                            '${r.minutes.isNotEmpty ? ' ・ 議事録あり' : ''}',
                           ),
                           onTap: r.transcript.isEmpty
                               ? null
@@ -287,6 +272,15 @@ class _RecordingScreenState extends ConsumerState<RecordingScreen> {
                                 onPressed: _transcribingId == null
                                     ? () => _transcribe(r)
                                     : null,
+                              ),
+                              IconButton(
+                                tooltip: r.minutes.isEmpty
+                                    ? '議事録にする'
+                                    : '議事録を見る',
+                                icon: const Icon(Icons.description_outlined),
+                                onPressed: () => r.minutes.isEmpty
+                                    ? makeMinutes(context, ref, r)
+                                    : showMinutes(context, ref, r),
                               ),
                               IconButton(
                                 icon: const Icon(Icons.delete_outline),

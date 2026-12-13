@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
+import '../services/alarm_service.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import '../services/biometric.dart';
@@ -140,6 +141,84 @@ class SettingsScreen extends ConsumerWidget {
                 current: s.customBgColor ?? 0xFFF2F9FF,
               );
               if (picked != null) update(() => s.customBgColor = picked);
+            },
+          ),
+          const _Header('アラーム'),
+          ListTile(
+            leading: const Icon(Icons.alarm),
+            title: const Text('アラーム音'),
+            subtitle: Text(alarmSoundById(s.alarmSoundId).name),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () async {
+              var selected = s.alarmSoundId;
+              await showModalBottomSheet<void>(
+                context: context,
+                isScrollControlled: true,
+                shape: const RoundedRectangleBorder(
+                  borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+                ),
+                builder: (ctx) => StatefulBuilder(
+                  builder: (ctx, setLocal) => SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Text(
+                                'アラーム音',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                              const Spacer(),
+                              FilledButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                child: const Text('完了'),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Flexible(
+                            child: ListView(
+                              shrinkWrap: true,
+                              children: [
+                                for (final sound in alarmSounds)
+                                  ListTile(
+                                    leading: Icon(
+                                      selected == sound.id
+                                          ? Icons.check_circle
+                                          : Icons.circle_outlined,
+                                    ),
+                                    title: Text(sound.name),
+                                    trailing: IconButton(
+                                      tooltip: '試聴',
+                                      icon: const Icon(Icons.play_arrow),
+                                      onPressed: () => AlarmPlayer.instance
+                                          .play(sound.id, loop: false),
+                                    ),
+                                    onTap: () {
+                                      setLocal(() => selected = sound.id);
+                                      update(() => s.alarmSoundId = sound.id);
+                                      AlarmPlayer.instance.play(
+                                        sound.id,
+                                        loop: false,
+                                      );
+                                    },
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+              await AlarmPlayer.instance.stop();
             },
           ),
           const _Header('背景画像'),
@@ -745,7 +824,10 @@ void _showTutorial(BuildContext context) {
     ('書く', 'ペンで描画、指でスクロール・拡大縮小が基本です。Windowsではマウス描画とホイールズーム、Ctrl+Zで元に戻せます。'),
     ('余白を使う', 'エディタのメニューから余白の幅や位置を変えられます。余白込みでPDFに書き出せます。'),
     ('暗記する', '暗記カードは間隔反復で復習タイミングを管理します。赤シートで答えを隠して確認もできます。'),
-    ('テスト対策', 'テストの日付を登録するとカウントダウンと、やることリストの進捗が見られます。'),
+    (
+      'カレンダー',
+      '日付を選んで予定を入れられます。毎週の予定は期間を指定してまとめて登録できます。テストのカウントダウンと、やることリストの進捗もここで見られます。',
+    ),
     ('着せ替え', '設定の「着せ替えテーマ」で全体の色を変えられます。'),
   ];
   showDialog<void>(

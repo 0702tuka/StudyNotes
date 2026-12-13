@@ -29,47 +29,50 @@ class StudyTheme {
 }
 
 const studyThemes = <StudyTheme>[
+  // All presets are pale pastels (sakura-like): light gradient and
+  // background, with a slightly deeper seed kept only as a readable
+  // accent for icons and selected states.
   StudyTheme(
     id: 'sakura',
     name: 'さくらピンク',
-    seed: Color(0xFFEC5F8F),
-    gradient: [Color(0xFFFF8FB1), Color(0xFFFF6B9D), Color(0xFFC86DD7)],
-    background: Color(0xFFFFF5F8),
+    seed: Color(0xFFE87FA2),
+    gradient: [Color(0xFFFFD9E4), Color(0xFFFFC2D4), Color(0xFFE7C6F5)],
+    background: Color(0xFFFFF7F9),
   ),
   StudyTheme(
     id: 'soda',
     name: 'ソーダブルー',
-    seed: Color(0xFF2E9BE6),
-    gradient: [Color(0xFF4FC3F7), Color(0xFF2E9BE6), Color(0xFF5E7CE2)],
-    background: Color(0xFFF2F9FF),
+    seed: Color(0xFF5FA8D3),
+    gradient: [Color(0xFFD6F0FF), Color(0xFFBDE3FA), Color(0xFFC9D7FA)],
+    background: Color(0xFFF5FAFF),
   ),
   StudyTheme(
     id: 'matcha',
     name: 'まっちゃグリーン',
-    seed: Color(0xFF3FA46A),
-    gradient: [Color(0xFF7ED491), Color(0xFF3FA46A), Color(0xFF2E8B8B)],
-    background: Color(0xFFF3FBF4),
+    seed: Color(0xFF6FBF87),
+    gradient: [Color(0xFFDDF3DF), Color(0xFFC4EAD0), Color(0xFFC8EDE6)],
+    background: Color(0xFFF6FCF7),
   ),
   StudyTheme(
     id: 'lavender',
     name: 'ラベンダー',
-    seed: Color(0xFF8B6FD8),
-    gradient: [Color(0xFFB39DDB), Color(0xFF8B6FD8), Color(0xFF6A8FE0)],
-    background: Color(0xFFF7F4FF),
+    seed: Color(0xFF9B86D9),
+    gradient: [Color(0xFFE6DEFA), Color(0xFFD5C8F5), Color(0xFFC9DDF7)],
+    background: Color(0xFFF9F7FF),
   ),
   StudyTheme(
     id: 'sunset',
     name: 'サンセット',
-    seed: Color(0xFFF0763C),
-    gradient: [Color(0xFFFFB74D), Color(0xFFF0763C), Color(0xFFE84E7A)],
-    background: Color(0xFFFFF7F0),
+    seed: Color(0xFFF0A868),
+    gradient: [Color(0xFFFFE8D2), Color(0xFFFFD3B3), Color(0xFFFFC9D6)],
+    background: Color(0xFFFFFAF4),
   ),
   StudyTheme(
     id: 'mono',
     name: 'モノトーン',
-    seed: Color(0xFF455A64),
-    gradient: [Color(0xFF78909C), Color(0xFF455A64), Color(0xFF263238)],
-    background: Color(0xFFF5F7F8),
+    seed: Color(0xFF7E97A6),
+    gradient: [Color(0xFFE8EEF1), Color(0xFFD3DDE3), Color(0xFFC2CED6)],
+    background: Color(0xFFF8FAFB),
   ),
 ];
 
@@ -119,7 +122,9 @@ ThemeData buildStudyTheme(
     ),
     cardTheme: CardThemeData(
       elevation: 0,
-      color: dark ? const Color(0xFF1E2129) : Colors.white,
+      color: dark
+          ? const Color(0xFF1E2129)
+          : Color.alphaBlend(t.seed.withValues(alpha: 0.07), Colors.white),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(20),
         side: BorderSide(
@@ -130,8 +135,10 @@ ThemeData buildStudyTheme(
     chipTheme: ChipThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       side: BorderSide.none,
-      backgroundColor: dark ? const Color(0xFF232733) : Colors.white,
-      selectedColor: t.seed.withValues(alpha: 0.18),
+      backgroundColor: dark
+          ? const Color(0xFF232733)
+          : Color.alphaBlend(t.seed.withValues(alpha: 0.10), Colors.white),
+      selectedColor: t.seed.withValues(alpha: 0.28),
       labelStyle: TextStyle(
         fontWeight: FontWeight.w600,
         color: customTextColor != null
@@ -147,31 +154,37 @@ ThemeData buildStudyTheme(
         TextStyle(color: scheme.onSurface.withValues(alpha: 0.55)),
       ),
       backgroundColor: WidgetStatePropertyAll(
-        dark ? const Color(0xFF1E2129) : Colors.white,
+        dark
+            ? const Color(0xFF1E2129)
+            : Color.alphaBlend(t.seed.withValues(alpha: 0.10), Colors.white),
       ),
       shape: WidgetStatePropertyAll(
         RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
     ),
     navigationRailTheme: NavigationRailThemeData(
-      backgroundColor: dark ? const Color(0xFF191C24) : Colors.white,
-      indicatorColor: t.seed.withValues(alpha: 0.18),
-      selectedIconTheme: IconThemeData(color: t.seed),
+      backgroundColor: dark
+          ? const Color(0xFF191C24)
+          : Color.alphaBlend(t.seed.withValues(alpha: 0.10), Colors.white),
+      indicatorColor: t.seed.withValues(alpha: 0.30),
+      selectedIconTheme: IconThemeData(color: scheme.primary),
       selectedLabelTextStyle: TextStyle(
-        color: t.seed,
+        color: scheme.primary,
         fontWeight: FontWeight.w700,
       ),
       unselectedIconTheme: IconThemeData(color: scheme.onSurfaceVariant),
       unselectedLabelTextStyle: TextStyle(color: scheme.onSurfaceVariant),
     ),
     navigationBarTheme: NavigationBarThemeData(
-      backgroundColor: dark ? const Color(0xFF191C24) : Colors.white,
-      indicatorColor: t.seed.withValues(alpha: 0.18),
+      backgroundColor: dark
+          ? const Color(0xFF191C24)
+          : Color.alphaBlend(t.seed.withValues(alpha: 0.10), Colors.white),
+      indicatorColor: t.seed.withValues(alpha: 0.30),
       elevation: 0,
       labelTextStyle: WidgetStateProperty.resolveWith(
         (states) => TextStyle(
           color: states.contains(WidgetState.selected)
-              ? t.seed
+              ? scheme.primary
               : scheme.onSurfaceVariant,
           fontWeight: FontWeight.w600,
         ),
@@ -179,21 +192,21 @@ ThemeData buildStudyTheme(
       iconTheme: WidgetStateProperty.resolveWith(
         (states) => IconThemeData(
           color: states.contains(WidgetState.selected)
-              ? t.seed
+              ? scheme.primary
               : scheme.onSurfaceVariant,
         ),
       ),
     ),
     floatingActionButtonTheme: FloatingActionButtonThemeData(
-      backgroundColor: t.seed,
-      foregroundColor: Colors.white,
+      backgroundColor: scheme.primary,
+      foregroundColor: scheme.onPrimary,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       elevation: 3,
     ),
     listTileTheme: ListTileThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       selectedTileColor: t.seed.withValues(alpha: 0.12),
-      selectedColor: t.seed,
+      selectedColor: scheme.primary,
     ),
   );
 }

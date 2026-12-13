@@ -98,8 +98,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     label: Text('録音'),
                   ),
                   NavigationRailDestination(
-                    icon: Icon(Icons.event_note_outlined),
-                    label: Text('テスト対策'),
+                    icon: Icon(Icons.calendar_month_outlined),
+                    label: Text('カレンダー'),
                   ),
                   NavigationRailDestination(
                     icon: Icon(Icons.insights_outlined),
@@ -158,8 +158,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   label: '録音',
                 ),
                 NavigationDestination(
-                  icon: Icon(Icons.event_note_outlined),
-                  label: 'テスト',
+                  icon: Icon(Icons.calendar_month_outlined),
+                  label: 'カレンダー',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.insights_outlined),
@@ -340,7 +340,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 Text(
                   greeting,
                   style: const TextStyle(
-                    color: Colors.white,
+                    color: Color(0xFF3A3340),
                     fontSize: 18,
                     fontWeight: FontWeight.w800,
                   ),
@@ -349,14 +349,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 Text(
                   '${now.month}月${now.day}日 ・ ノート $active 冊',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.9),
+                    color: const Color(0xFF3A3340).withValues(alpha: 0.75),
                     fontSize: 13,
                   ),
                 ),
               ],
             ),
           ),
-          const Icon(Icons.auto_stories, color: Colors.white, size: 40),
+          const Icon(Icons.auto_stories, color: Color(0xFF3A3340), size: 40),
         ],
       ),
     );

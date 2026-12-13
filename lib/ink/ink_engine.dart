@@ -53,15 +53,20 @@ List<InkPoint> thinPoints(List<InkPoint> pts, {double minDistance = 0.6}) {
   return out;
 }
 
-double strokeWidthAt(Stroke s, InkPoint p) {
-  final base = s.width * s.pen.widthMultiplier;
-  if (!s.pen.pressureSensitive) return base;
+/// Actual painted width (canvas units) for a pen at [pressure].
+/// Single source of truth so the hover circle can match the line.
+double strokeWidthFor(PenType pen, double width, double pressure) {
+  final base = width * pen.widthMultiplier;
+  if (!pen.pressureSensitive) return base;
   // Fountain/brush: light touch = hairline, firm press = full width.
-  final f = s.pen == PenType.brush
-      ? 0.25 + 1.5 * p.pressure
-      : 0.45 + 0.9 * p.pressure;
+  final f = pen == PenType.brush
+      ? 0.25 + 1.5 * pressure
+      : 0.45 + 0.9 * pressure;
   return math.max(0.4, base * f);
 }
+
+double strokeWidthAt(Stroke s, InkPoint p) =>
+    strokeWidthFor(s.pen, s.width, p.pressure);
 
 /// Paint one stroke. Pressure-sensitive pens are drawn as per-segment lines
 /// with round caps; constant-width pens use a single smooth path.
@@ -96,6 +101,10 @@ void paintStroke(Canvas canvas, Stroke s) {
       path.lineTo(pts[i].x, pts[i].y);
     }
     canvas.drawPath(path, paint);
+    return;
+  }
+  if (s.pen == PenType.pencil) {
+    _paintPencil(canvas, s, base);
     return;
   }
   if (s.pen.pressureSensitive) {
@@ -190,38 +199,52 @@ List<Stroke> strokesInPolygon(List<Stroke> strokes, List<InkPoint> polygon) {
   }).toList();
 }
 
-/// Undo/redo over stroke-list snapshots for one page.
+/// Undo/redo over page snapshots: strokes plus (optionally) text boxes,
+/// so eraser-deleting a text box can be undone too. Callers that only
+/// pass strokes keep the old behaviour (texts untouched).
 class StrokeHistory {
   StrokeHistory({this.limit = 100});
   final int limit;
-  final List<List<Stroke>> _undo = [];
-  final List<List<Stroke>> _redo = [];
+  final List<(List<Stroke>, List<TextItem>?)> _undo = [];
+  final List<(List<Stroke>, List<TextItem>?)> _redo = [];
+
+  /// Text snapshot restored by the most recent undo/redo, or null when
+  /// that snapshot did not include texts.
+  List<TextItem>? restoredTexts;
 
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
 
+  static List<TextItem>? _copyTexts(List<TextItem>? texts) =>
+      texts?.map((t) => t.copy()).toList();
+
   /// Call with the stroke list *before* a mutation.
-  void push(List<Stroke> before) {
-    _undo.add(List.of(before));
+  void push(List<Stroke> before, {List<TextItem>? texts}) {
+    _undo.add((List.of(before), _copyTexts(texts)));
     if (_undo.length > limit) _undo.removeAt(0);
     _redo.clear();
   }
 
-  List<Stroke>? undo(List<Stroke> current) {
+  List<Stroke>? undo(List<Stroke> current, {List<TextItem>? currentTexts}) {
     if (_undo.isEmpty) return null;
-    _redo.add(List.of(current));
-    return _undo.removeLast();
+    _redo.add((List.of(current), _copyTexts(currentTexts)));
+    final (strokes, texts) = _undo.removeLast();
+    restoredTexts = texts;
+    return strokes;
   }
 
-  List<Stroke>? redo(List<Stroke> current) {
+  List<Stroke>? redo(List<Stroke> current, {List<TextItem>? currentTexts}) {
     if (_redo.isEmpty) return null;
-    _undo.add(List.of(current));
-    return _redo.removeLast();
+    _undo.add((List.of(current), _copyTexts(currentTexts)));
+    final (strokes, texts) = _redo.removeLast();
+    restoredTexts = texts;
+    return strokes;
   }
 
   void clear() {
     _undo.clear();
     _redo.clear();
+    restoredTexts = null;
   }
 }
 
@@ -320,4 +343,80 @@ List<InkPoint>? recognizeShape(List<InkPoint> pts) {
     ];
   }
   return null;
+}
+
+/// Deterministic 0..1 hash from coordinates, so pencil grain is stable
+/// across repaints (no flickering) without storing extra data.
+double _grainHash(double x, double y, int salt) {
+  var h = math.sin(x * 127.1 + y * 311.7 + salt * 74.7) * 43758.5453;
+  h = h - h.floorToDouble();
+  return h;
+}
+
+/// Pencil texture: graphite grain instead of a clean vector line.
+/// - Darkness follows pressure (light touch = pale, firm = dark).
+/// - Each segment is drawn as a few offset hairlines with varying alpha,
+///   plus tiny speckles scattered around the core, so edges look rough
+///   and papery rather than smooth. Mechanical pencil stays a crisp,
+///   even line by contrast.
+/// Work is bounded: speckles are spaced by distance and capped per segment.
+void _paintPencil(Canvas canvas, Stroke s, Color base) {
+  final pts = s.points;
+  final paint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..isAntiAlias = true;
+  final dot = Paint()
+    ..style = PaintingStyle.fill
+    ..isAntiAlias = true;
+  for (var i = 0; i < pts.length - 1; i++) {
+    final a = pts[i], b = pts[i + 1];
+    final pressure = ((a.pressure + b.pressure) / 2).clamp(0.0, 1.0);
+    final width = math.max(0.5, s.width * (0.55 + 0.75 * pressure));
+    final darkness = (0.22 + 0.73 * pressure) * base.a;
+    final dx = b.x - a.x, dy = b.y - a.y;
+    final len = math.sqrt(dx * dx + dy * dy);
+    final nx = len == 0 ? 0.0 : -dy / len;
+    final ny = len == 0 ? 0.0 : dx / len;
+
+    // Core + two offset hairlines with uneven alpha (the "scratch").
+    for (var pass = 0; pass < 3; pass++) {
+      final off = (pass - 1) * width * 0.28;
+      final jitter = (_grainHash(a.x, a.y, i * 3 + pass) - 0.5) * 0.35;
+      paint
+        ..color = base.withValues(
+          alpha: (darkness * (pass == 1 ? 0.85 : 0.38 + jitter)).clamp(
+            0.0,
+            1.0,
+          ),
+        )
+        ..strokeWidth = pass == 1 ? width * 0.72 : width * 0.4;
+      canvas.drawLine(
+        Offset(a.x + nx * off, a.y + ny * off),
+        Offset(b.x + nx * off, b.y + ny * off),
+        paint,
+      );
+    }
+
+    // Graphite speckles around the line; denser/darker with pressure.
+    if (len > 0.5) {
+      final steps = math.min(14, (len / 1.7).ceil());
+      for (var k = 0; k < steps; k++) {
+        final t = (k + _grainHash(a.x + k, b.y, i)) / steps;
+        final spread =
+            (_grainHash(b.x, a.y + k, i * 7 + k) - 0.5) * width * 1.5;
+        final r = 0.35 + _grainHash(a.y, b.x + k, k) * width * 0.22;
+        dot.color = base.withValues(
+          alpha:
+              (darkness * (0.25 + 0.55 * _grainHash(a.x + k * 3, b.y, i + k)))
+                  .clamp(0.0, 1.0),
+        );
+        canvas.drawCircle(
+          Offset(a.x + dx * t + nx * spread, a.y + dy * t + ny * spread),
+          r,
+          dot,
+        );
+      }
+    }
+  }
 }
