@@ -1,0 +1,36 @@
+name: Build iPad IPA (unsigned, for AltStore)
+
+# Builds an unsigned .ipa on a macOS runner. Sign/install it on your iPad
+# with AltStore Classic (free Apple ID) - see IPAD_SETUP_JA.txt.
+# Note: private repos consume GitHub Actions minutes (macOS = 10x).
+# Public repos are free.
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-ipa:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - name: Build iOS app (unsigned)
+        run: flutter build ios --release --no-codesign
+      - name: Package as IPA
+        run: |
+          set -e
+          cd build/ios/iphoneos
+          rm -rf Payload
+          mkdir Payload
+          cp -r Runner.app Payload/
+          zip -qry StudyNote-unsigned.ipa Payload
+          unzip -tq StudyNote-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: studynote-ipad-ipa
+          path: build/ios/iphoneos/StudyNote-unsigned.ipa
+          if-no-files-found: error

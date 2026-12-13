@@ -1,0 +1,47 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:pdfrx/pdfrx.dart';
+
+import 'services/library_provider.dart';
+import 'ui/home_screen.dart';
+import 'ui/lock_screen.dart';
+import 'ui/theme.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await pdfrxFlutterInitialize();
+  runApp(const ProviderScope(child: StudyNotesApp()));
+}
+
+class StudyNotesApp extends ConsumerStatefulWidget {
+  const StudyNotesApp({super.key});
+
+  @override
+  ConsumerState<StudyNotesApp> createState() => _StudyNotesAppState();
+}
+
+class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
+  // Decided once, when the library first loads, so turning the lock on in
+  // settings does not immediately lock the current session.
+  bool? _unlocked;
+
+  @override
+  Widget build(BuildContext context) {
+    final settings = ref.watch(libraryProvider)?.settings;
+    if (settings != null) {
+      _unlocked ??= !(settings.lockEnabled && settings.lockPinHash.isNotEmpty);
+    }
+    final dark = settings?.darkMode ?? false;
+    final preset = themeById(settings?.themeId);
+    return MaterialApp(
+      title: 'StudyNotes',
+      debugShowCheckedModeBanner: false,
+      theme: buildStudyTheme(preset, dark: false),
+      darkTheme: buildStudyTheme(preset, dark: true),
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      home: _unlocked == false
+          ? LockScreen(onUnlocked: () => setState(() => _unlocked = true))
+          : const HomeScreen(),
+    );
+  }
+}

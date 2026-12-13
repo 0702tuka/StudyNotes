@@ -1,0 +1,66 @@
+StudyNote を iPad で使う方法（Windowsしかない場合）
+====================================================
+
+結論: 無料でできます。ただし2段階です。
+  A. GitHub Actions（クラウドのMac）で iPad 用ファイル（IPA）を作る
+  B. AltStore という無料ツールで、自分のApple IDで署名して iPad に入れる
+
+制限（無料Apple IDの場合）:
+  - アプリは7日で期限切れ → AltStoreで更新（Refresh）すれば継続使用可、
+    ノートのデータは消えません。PCとiPadが同じWi-Fiにあれば自動更新
+  - 同時に入れられるのは3アプリまで（AltStore自体を含む）
+  - この制限を無くすには Apple Developer Program（年99ドル）が必要です
+
+------------------------------------------------------------
+A. IPAを作る（GitHub）
+------------------------------------------------------------
+1. GitHubアカウントを作る（無料）: https://github.com
+2. 新しいリポジトリを作る（名前は studynote など）
+   ※ Public にすると Actions の Mac ビルドが無料です。
+     Private でも無料枠はありますが、Mac は10倍消費します
+3. この studynote フォルダの中身をリポジトリにアップロード
+   （GitHubの画面で「uploading an existing file」から
+     フォルダごとドラッグ＆ドロップでもOK。
+     .github フォルダも忘れずに含めてください）
+4. リポジトリの Actions タブ →「Build iPad IPA (unsigned, for AltStore)」
+   → Run workflow を押す
+5. 10〜20分待つと完了。下部の Artifacts から
+   studynote-ipad-ipa をダウンロード → 中に StudyNote-unsigned.ipa
+
+------------------------------------------------------------
+B. iPadに入れる（AltStore）
+------------------------------------------------------------
+準備（Windows）:
+1. Apple公式サイトから iTunes と iCloud を入れる
+   ※ Microsoft Store版ではなく、apple.com から直接ダウンロードした版
+2. https://altstore.io から AltServer（Windows版）を入れる
+   AltServer はタスクトレイ（時計の横の∧）に常駐します
+
+インストール:
+3. iPadをUSBケーブルでPCに接続し、iPad側で「信頼」を押す
+4. iTunesでiPadを選び「Wi-Fi経由でこのiPadと同期」にチェック→適用
+5. タスクトレイの AltServer アイコン → Install AltStore → 自分のiPad
+   → Apple IDとパスワードを入力（Appleへの認証に使われます。
+     心配ならサイドロード専用の無料Apple IDを作ってもOK）
+6. iPadに AltStore が入ったら、設定 → 一般 → VPNとデバイス管理 で
+   自分のApple IDを「信頼」する
+7. iPadOS 16以降は、設定 → プライバシーとセキュリティ →
+   デベロッパモード をON（再起動が入ります）
+8. StudyNote-unsigned.ipa をiPadの「ファイル」に保存
+   （PCからAirDrop代替として、クラウドやメール経由でもOK）
+9. AltStore → My Apps → ＋ → StudyNote-unsigned.ipa を選択
+   ※ このときPCでAltServerが起動していて、同じWi-Fiにいること
+10. ホーム画面に StudyNote が出れば完了。Apple Pencilで書けます
+
+7日ごとの更新:
+  AltServerを起動したPCと同じWi-Fiにいれば自動で更新されます。
+  手動なら AltStore → My Apps → Refresh All。
+
+------------------------------------------------------------
+困ったとき
+------------------------------------------------------------
+- Actions が失敗する → 失敗したステップのログをスクショで送ってください
+- AltStore が iPad を見つけない → ケーブル接続し直し、iTunesで
+  iPadが見えるか確認。AltServerを管理者として実行
+- アプリが開かなくなった → 7日期限切れ。Refresh All で復活します
+  （データは残ります）

@@ -1,0 +1,275 @@
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:ui' as ui;
+
+import 'package:pdf/pdf.dart' hide PdfDocument;
+import 'package:pdf/widgets.dart' as pw;
+import 'package:pdfrx/pdfrx.dart' hide PdfPoint;
+import 'package:share_plus/share_plus.dart';
+
+import '../ink/ink_engine.dart';
+import '../models/models.dart';
+import 'storage.dart';
+
+/// PDF import/render/export.
+///
+/// Import copies the original PDF into app storage untouched and creates one
+/// [NotePage] per PDF page with a writable right margin already added —
+/// StudyNotes's signature layout. Rendering is cached per page; export draws
+/// the material, margins, paper ruling, ink, text and images into a new PDF.
+class PdfService {
+  static final Map<String, ui.Image> _cache = {};
+  static final Map<String, PdfDocument> _docs = {};
+
+  static Future<PdfDocument> _open(String path) async {
+    final cached = _docs[path];
+    if (cached != null) return cached;
+    final doc = await PdfDocument.openFile(path);
+    _docs[path] = doc;
+    return doc;
+  }
+
+  /// Render one PDF page to an image of about [targetWidth] pixels wide.
+  static Future<ui.Image?> renderPage(
+    String path,
+    int pageIndex,
+    int targetWidth,
+  ) async {
+    final key = '$path#$pageIndex@$targetWidth';
+    final hit = _cache[key];
+    if (hit != null) return hit;
+    try {
+      final doc = await _open(path);
+      if (pageIndex < 0 || pageIndex >= doc.pages.length) return null;
+      final page = doc.pages[pageIndex];
+      final scale = targetWidth / page.width;
+      final rendered = await page.render(
+        width: targetWidth,
+        height: (page.height * scale).round(),
+      );
+      if (rendered == null) return null;
+      final image = await rendered.createImage();
+      rendered.dispose();
+      if (_cache.length > 24) {
+        // Simple bound on memory for large PDFs.
+        final firstKey = _cache.keys.first;
+        _cache.remove(firstKey)?.dispose();
+      }
+      _cache[key] = image;
+      return image;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<Uint8List?> _renderPng(
+    String path,
+    int pageIndex,
+    int targetWidth,
+  ) async {
+    final image = await renderPage(path, pageIndex, targetWidth);
+    if (image == null) return null;
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    return data?.buffer.asUint8List();
+  }
+
+  /// Import a PDF as a note. Pages start with a 360pt right margin so the
+  /// student can write calculations/explanations beside the material.
+  static Future<Note> importPdf(
+    Storage storage,
+    String sourcePath,
+    String fileName, {
+    String? folderId,
+    double defaultRightMargin = 360,
+  }) async {
+    final stored = await storage.importFile(sourcePath, 'pdfs');
+    final doc = await _open(stored);
+    if (doc.pages.isEmpty) {
+      throw StateError('ページのないPDFです');
+    }
+    final pages = <NotePage>[];
+    for (var i = 0; i < doc.pages.length; i++) {
+      var text = '';
+      try {
+        text = (await doc.pages[i].loadText())?.fullText ?? '';
+      } catch (_) {
+        text = '';
+      }
+      pages.add(
+        NotePage(
+          pdfPath: stored,
+          pdfPageIndex: i,
+          pdfWidth: doc.pages[i].width,
+          pdfHeight: doc.pages[i].height,
+          width: doc.pages[i].width,
+          height: doc.pages[i].height,
+          marginRight: defaultRightMargin,
+          marginPaper: PaperTemplate.lined,
+          pdfText: text,
+        ),
+      );
+    }
+    final title = fileName.replaceAll(
+      RegExp(r'\.pdf$', caseSensitive: false),
+      '',
+    );
+    return Note(
+      title: title.isEmpty ? 'PDF教材' : title,
+      subject: 'その他',
+      colorValue: 0xFFE05252,
+      folderId: folderId,
+      pages: pages,
+      sourcePdfName: fileName,
+    );
+  }
+
+  /// Export the whole note (material + margins + ink) as a PDF file.
+  static Future<File> exportNote(Note note, Storage storage) async {
+    final doc = pw.Document(title: note.title);
+    for (final page in note.pages) {
+      final format = PdfPageFormat(page.canvasWidth, page.canvasHeight);
+      Uint8List? pdfPng;
+      if (page.isPdf) {
+        pdfPng = await _renderPng(page.pdfPath!, page.pdfPageIndex ?? 0, 1600);
+      }
+      final imageWidgets = <pw.Widget>[];
+      for (final img in page.images) {
+        final f = File(img.path);
+        if (await f.exists()) {
+          imageWidgets.add(
+            pw.Positioned(
+              left: img.x,
+              top: img.y,
+              child: pw.Opacity(
+                opacity: img.opacity,
+                child: pw.Image(
+                  pw.MemoryImage(await f.readAsBytes()),
+                  width: img.width,
+                  height: img.height,
+                  fit: pw.BoxFit.cover,
+                ),
+              ),
+            ),
+          );
+        }
+      }
+      doc.addPage(
+        pw.Page(
+          pageFormat: format,
+          margin: pw.EdgeInsets.zero,
+          build: (ctx) => pw.Stack(
+            children: [
+              pw.Positioned.fill(
+                child: pw.CustomPaint(
+                  size: PdfPoint(page.canvasWidth, page.canvasHeight),
+                  painter: (canvas, size) => _paintPageBackground(canvas, page),
+                ),
+              ),
+              if (pdfPng != null)
+                pw.Positioned(
+                  left: page.marginLeft,
+                  top: page.marginTop,
+                  child: pw.Image(
+                    pw.MemoryImage(pdfPng),
+                    width: page.pdfWidth ?? page.width,
+                    height: page.pdfHeight ?? page.height,
+                    fit: pw.BoxFit.fill,
+                  ),
+                ),
+              ...imageWidgets,
+              pw.Positioned.fill(
+                child: pw.CustomPaint(
+                  size: PdfPoint(page.canvasWidth, page.canvasHeight),
+                  painter: (canvas, size) => _paintInk(canvas, page),
+                ),
+              ),
+              for (final t in page.texts)
+                pw.Positioned(
+                  left: t.x,
+                  top: t.y,
+                  child: pw.Text(
+                    t.text,
+                    style: pw.TextStyle(
+                      fontSize: t.size,
+                      fontWeight: t.bold
+                          ? pw.FontWeight.bold
+                          : pw.FontWeight.normal,
+                      color: PdfColor.fromInt(t.colorValue),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      );
+    }
+    final file = await storage.exportFile('${note.title}.pdf');
+    await file.writeAsBytes(await doc.save(), flush: true);
+    return file;
+  }
+
+  static void _paintPageBackground(PdfGraphics canvas, NotePage page) {
+    canvas
+      ..setFillColor(PdfColor.fromInt(page.paperColorValue))
+      ..drawRect(0, 0, page.canvasWidth, page.canvasHeight)
+      ..fillPath();
+    // Margin / paper ruling (horizontal lines; matches on-screen templates
+    // closely enough for print).
+    final paper = page.isPdf ? page.marginPaper : page.paper;
+    if (paper == PaperTemplate.blank) return;
+    canvas
+      ..setStrokeColor(PdfColor.fromInt(page.lineColorValue))
+      ..setLineWidth(0.7);
+    final s = page.spacing <= 0 ? 32.0 : page.spacing;
+    final x0 = page.isPdf
+        ? (page.marginLeft + (page.pdfWidth ?? page.width))
+        : 0.0;
+    final x1 = page.canvasWidth;
+    if (x1 - x0 < 8 && page.isPdf) return;
+    for (var y = s; y < page.canvasHeight; y += s) {
+      canvas
+        ..moveTo(x0, page.canvasHeight - y)
+        ..lineTo(x1, page.canvasHeight - y)
+        ..strokePath();
+    }
+    if (paper == PaperTemplate.grid || paper == PaperTemplate.manuscript) {
+      for (var x = x0 + s; x < x1; x += s) {
+        canvas
+          ..moveTo(x, 0)
+          ..lineTo(x, page.canvasHeight)
+          ..strokePath();
+      }
+    }
+  }
+
+  static void _paintInk(PdfGraphics canvas, NotePage page) {
+    final ordered = [
+      ...page.strokes.where((s) => s.pen == PenType.highlighter),
+      ...page.strokes.where((s) => s.pen != PenType.highlighter),
+    ];
+    for (final s in ordered) {
+      if (s.points.length < 2) continue;
+      final color = PdfColor.fromInt(s.colorValue);
+      canvas
+        ..setStrokeColor(
+          PdfColor(color.red, color.green, color.blue, s.pen.opacity),
+        )
+        ..setLineCap(PdfLineCap.round)
+        ..setLineJoin(PdfLineJoin.round);
+      for (var i = 0; i < s.points.length - 1; i++) {
+        final a = s.points[i], b = s.points[i + 1];
+        canvas
+          ..setLineWidth((strokeWidthAt(s, a) + strokeWidthAt(s, b)) / 2)
+          ..moveTo(a.x, page.canvasHeight - a.y)
+          ..lineTo(b.x, page.canvasHeight - b.y)
+          ..strokePath();
+      }
+    }
+  }
+
+  static Future<void> shareFile(File file, String title) async {
+    await SharePlus.instance.share(
+      ShareParams(files: [XFile(file.path)], subject: title),
+    );
+  }
+}

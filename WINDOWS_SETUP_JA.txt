@@ -1,0 +1,124 @@
+StudyNote を Windows 11 で動かす手順
+====================================
+
+全体の流れ（初回だけ 30〜60分、ダウンロード量は合計で数GB）
+  1. Android Studio を入れる（Android SDK が一緒に入る）
+  2. Flutter を入れる
+  3. StudyNote の zip を展開して setup_windows.bat
+  4. エミュレーター or Android実機で run_android.bat
+  5. （任意）build_apk.bat で APK を作ってスマホ/タブレットに入れる
+
+注意: iPhone / iPad 版は Windows では作れません（macOS + Xcode が必要）。
+      Windows で確認できるのは Android 版です。
+
+------------------------------------------------------------
+手順1: Android Studio
+------------------------------------------------------------
+1. https://developer.android.com/studio から Windows 版をダウンロード
+2. インストーラーを実行（標準設定のまま Next でOK）
+3. 初回起動のセットアップウィザードも標準（Standard）で進める
+   → Android SDK が自動で入ります
+4. 起動したら More Actions → SDK Manager を開く
+   - SDK Platforms タブ: 「Android 16 (API 36)」にチェック
+   - SDK Tools タブ: 次の4つにチェック
+       * Android SDK Command-line Tools (latest)  ← 一番忘れやすい
+       * Android SDK Build-Tools
+       * Android SDK Platform-Tools
+       * Android Emulator
+   - Apply → ライセンスに Accept → ダウンロード完了まで待つ
+
+------------------------------------------------------------
+手順2: Flutter
+------------------------------------------------------------
+おすすめは VS Code 経由（PATH設定まで自動）:
+1. https://code.visualstudio.com から VS Code を入れる
+2. VS Code の拡張機能で「Flutter」を検索してインストール
+   （Dart 拡張も一緒に入ります）
+3. Ctrl+Shift+P → 「Flutter: New Project」と入力
+4. SDK が無いと言われたら「Download SDK」を選び、
+   保存先は C:\src のような短いパスにする
+   （Program Files や日本語・空白を含むフォルダは避ける）
+5. ダウンロード完了後、VS Code を再起動
+
+手動で入れる場合:
+1. https://docs.flutter.dev/get-started/install/windows から
+   Flutter SDK の zip をダウンロード
+2. C:\src\flutter に展開
+3. スタートメニューで「環境変数」と検索 →
+   「環境変数を編集」→ ユーザー環境変数の Path に
+   C:\src\flutter\bin を追加
+4. 新しいターミナルを開いて flutter --version が出ればOK
+
+------------------------------------------------------------
+手順3: StudyNote のセットアップ
+------------------------------------------------------------
+1. studynote-phase1.zip を右クリック →「すべて展開」
+   展開先は C:\src\studynote のような短いパスがおすすめ
+   （古いフォルダに上書き展開しないでください）
+2. 展開した studynote フォルダの中の setup_windows.bat を
+   ダブルクリック
+   - Flutter の確認 → flutter doctor → ライセンス同意（y を押す）
+     → パッケージ取得、まで自動で進みます
+   - flutter doctor で Android toolchain にチェックが付けばOK
+     （Chrome や Visual Studio の警告は無視して大丈夫です）
+
+------------------------------------------------------------
+手順4: 動かす
+------------------------------------------------------------
+方法A: エミュレーター（Android実機が無い場合）
+1. Android Studio → More Actions → Virtual Device Manager
+2. Create Device → Pixel 系の機種 → システムイメージは
+   API 36 の Google APIs 版を選んでダウンロード → Finish
+3. ▶ ボタンでエミュレーターを起動（初回は数分かかります）
+4. studynote フォルダの run_android.bat をダブルクリック
+   → ビルド後、エミュレーターに StudyNote が起動します
+
+方法B: Android スマホ / タブレット実機
+1. 端末の設定 → 端末情報 → ビルド番号を7回タップ
+   （開発者向けオプションが有効になります）
+2. 設定 → システム → 開発者向けオプション → USBデバッグ をON
+3. USBケーブルでPCに接続し、端末側で「許可」を押す
+4. run_android.bat をダブルクリック
+
+起動したら最初に試すこと:
+  「新規」→「PDF教材を取り込む」で適当なPDFを選ぶと、
+  右側に余白が付いた状態で開きます。余白にマウスやペンで
+  書いてみてください。指で描きたい場合は設定の
+  「指で描く」をONにしてください（初期設定はペン描画・指スクロール）。
+
+------------------------------------------------------------
+手順5: APK を作って端末に入れる（任意）
+------------------------------------------------------------
+1. build_apk.bat をダブルクリック（初回は数分）
+2. build\app\outputs\flutter-apk\app-release.apk ができる
+3. そのファイルを Android 端末にコピーして開くとインストールできます
+   （「提供元不明のアプリ」の許可を求められたら許可してください）
+
+------------------------------------------------------------
+困ったとき
+------------------------------------------------------------
+- 「flutter は認識されていません」
+  → PATH が通っていません。手順2をやり直し、新しいターミナルで確認
+- flutter doctor で「cmdline-tools component is missing」
+  → 手順1-4 の SDK Tools で Command-line Tools にチェック
+- 「Android license status unknown」
+  → setup_windows.bat をもう一度実行して y で同意
+- エミュレーターが起動しない / 遅い
+  → BIOS の仮想化（VT-x / SVM）が有効か確認。
+    Ryzen 機では SVM Mode を Enabled にします
+- それ以外
+  → diagnose_windows.bat を実行して、その画面の
+    スクリーンショットを送ってください
+
+------------------------------------------------------------
+Windowsデスクトップ版（iPad/Androidとは別に、PCで直接使う）
+------------------------------------------------------------
+必要なもの: Flutter + Visual Studio 2022（無料のCommunity版でOK）
+  インストール時に「C++によるデスクトップ開発」ワークロードにチェック
+手順:
+  1. run_windows_desktop.bat をダブルクリック（初回ビルドは数分）
+  2. exeを作る場合は build_windows_exe.bat
+     → build\windows\x64\runner\Release\studynote.exe
+     （Releaseフォルダごとコピーしてください）
+操作: マウスで描画、ホイールで拡大縮小、Ctrl+Z/Y 元に戻す/やり直す、
+      Ctrl+S 保存、左右矢印キーでページ送り

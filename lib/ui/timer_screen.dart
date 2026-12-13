@@ -1,0 +1,372 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../models/models.dart';
+import '../services/library_provider.dart';
+
+enum _Mode { pomodoro, countdown, stopwatch }
+
+class TimerScreen extends ConsumerStatefulWidget {
+  const TimerScreen({super.key});
+  @override
+  ConsumerState<TimerScreen> createState() => _TimerScreenState();
+}
+
+class _TimerScreenState extends ConsumerState<TimerScreen> {
+  _Mode _mode = _Mode.pomodoro;
+  String _subject = '数学';
+  int _focusMinutes = 25;
+  int _breakMinutes = 5;
+  bool _onBreak = false;
+  int _remaining = 25 * 60;
+  int _elapsed = 0;
+  bool _running = false;
+  Timer? _timer;
+  DateTime? _startedAt;
+
+  int get _total => _mode == _Mode.stopwatch
+      ? 0
+      : (_onBreak ? _breakMinutes : _focusMinutes) * 60;
+
+  String get _display {
+    final s = _mode == _Mode.stopwatch ? _elapsed : _remaining;
+    final h = s ~/ 3600, m = (s % 3600) ~/ 60, sec = s % 60;
+    final mm = m.toString().padLeft(2, '0');
+    final ss = sec.toString().padLeft(2, '0');
+    return h > 0 ? '$h:$mm:$ss' : '$mm:$ss';
+  }
+
+  void _reset() {
+    _timer?.cancel();
+    setState(() {
+      _running = false;
+      _elapsed = 0;
+      _onBreak = false;
+      _remaining = _focusMinutes * 60;
+      _startedAt = null;
+    });
+  }
+
+  void _toggle() {
+    if (_running) {
+      _timer?.cancel();
+      setState(() => _running = false);
+      return;
+    }
+    _startedAt ??= DateTime.now();
+    setState(() => _running = true);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      setState(() {
+        if (_mode == _Mode.stopwatch) {
+          _elapsed++;
+        } else {
+          _remaining--;
+          if (!_onBreak) _elapsed++;
+          if (_remaining <= 0) {
+            HapticFeedback.heavyImpact();
+            if (_mode == _Mode.pomodoro) {
+              _onBreak = !_onBreak;
+              _remaining = (_onBreak ? _breakMinutes : _focusMinutes) * 60;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text(_onBreak ? '休憩時間です' : '集中を再開しましょう')),
+              );
+            } else {
+              _timer?.cancel();
+              _running = false;
+              _remaining = 0;
+              _saveSession();
+            }
+          }
+        }
+      });
+    });
+  }
+
+  void _saveSession() {
+    if (_elapsed < 10) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      lib.sessions.add(
+        StudySession(
+          subject: _subject,
+          startedAt: _startedAt ?? DateTime.now(),
+          seconds: _elapsed,
+        ),
+      );
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('$_subject の学習 ${(_elapsed / 60).ceil()} 分を記録しました'),
+      ),
+    );
+    _elapsed = 0;
+    _startedAt = null;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lib = ref.watch(libraryProvider);
+    if (lib == null) return const Center(child: CircularProgressIndicator());
+    final now = DateTime.now();
+    int sumSince(Duration d) => lib.sessions
+        .where((s) => s.startedAt.isAfter(now.subtract(d)))
+        .fold<int>(0, (a, s) => a + s.seconds);
+    final today = lib.sessions
+        .where(
+          (s) =>
+              s.startedAt.year == now.year &&
+              s.startedAt.month == now.month &&
+              s.startedAt.day == now.day,
+        )
+        .fold<int>(0, (a, s) => a + s.seconds);
+    final bySubject = <String, int>{};
+    for (final s in lib.sessions.where(
+      (s) => s.startedAt.isAfter(now.subtract(const Duration(days: 7))),
+    )) {
+      bySubject[s.subject] = (bySubject[s.subject] ?? 0) + s.seconds;
+    }
+    final maxSubject = bySubject.values
+        .fold(1, (a, b) => a > b ? a : b)
+        .toDouble();
+
+    return Scaffold(
+      appBar: AppBar(title: const Text('学習タイマー')),
+      body: ListView(
+        padding: const EdgeInsets.all(20),
+        children: [
+          SegmentedButton<_Mode>(
+            segments: const [
+              ButtonSegment(value: _Mode.pomodoro, label: Text('ポモドーロ')),
+              ButtonSegment(value: _Mode.countdown, label: Text('カウントダウン')),
+              ButtonSegment(value: _Mode.stopwatch, label: Text('ストップウォッチ')),
+            ],
+            selected: {_mode},
+            onSelectionChanged: (s) {
+              setState(() => _mode = s.first);
+              _reset();
+            },
+          ),
+          const SizedBox(height: 24),
+          Center(
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                SizedBox(
+                  width: 240,
+                  height: 240,
+                  child: CircularProgressIndicator(
+                    value: _mode == _Mode.stopwatch || _total == 0
+                        ? null
+                        : 1 - _remaining / _total,
+                    strokeWidth: 10,
+                    backgroundColor: Colors.grey.shade200,
+                  ),
+                ),
+                Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      _display,
+                      style: const TextStyle(
+                        fontSize: 52,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      _mode == _Mode.pomodoro
+                          ? (_onBreak ? '休憩中' : '集中中')
+                          : _subject,
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              OutlinedButton.icon(
+                onPressed: _reset,
+                icon: const Icon(Icons.restart_alt),
+                label: const Text('リセット'),
+              ),
+              const SizedBox(width: 12),
+              FilledButton.icon(
+                onPressed: _toggle,
+                icon: Icon(_running ? Icons.pause : Icons.play_arrow),
+                label: Text(_running ? '一時停止' : '開始'),
+              ),
+              const SizedBox(width: 12),
+              OutlinedButton.icon(
+                onPressed: _elapsed >= 10
+                    ? () {
+                        _timer?.cancel();
+                        setState(() => _running = false);
+                        _saveSession();
+                        _reset();
+                      }
+                    : null,
+                icon: const Icon(Icons.save_outlined),
+                label: const Text('記録'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 24),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final s in subjectColors.keys)
+                ChoiceChip(
+                  label: Text(s),
+                  selected: _subject == s,
+                  onSelected: (_) => setState(() => _subject = s),
+                ),
+            ],
+          ),
+          if (_mode != _Mode.stopwatch) ...[
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                const Text('集中'),
+                Expanded(
+                  child: Slider(
+                    value: _focusMinutes.toDouble(),
+                    min: 5,
+                    max: 90,
+                    divisions: 17,
+                    label: '$_focusMinutes分',
+                    onChanged: _running
+                        ? null
+                        : (v) => setState(() {
+                            _focusMinutes = v.round();
+                            if (!_onBreak) _remaining = _focusMinutes * 60;
+                          }),
+                  ),
+                ),
+                Text('$_focusMinutes分'),
+              ],
+            ),
+            if (_mode == _Mode.pomodoro)
+              Row(
+                children: [
+                  const Text('休憩'),
+                  Expanded(
+                    child: Slider(
+                      value: _breakMinutes.toDouble(),
+                      min: 1,
+                      max: 30,
+                      divisions: 29,
+                      label: '$_breakMinutes分',
+                      onChanged: _running
+                          ? null
+                          : (v) => setState(() => _breakMinutes = v.round()),
+                    ),
+                  ),
+                  Text('$_breakMinutes分'),
+                ],
+              ),
+          ],
+          const SizedBox(height: 28),
+          const Text(
+            '学習記録',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              _statCard('今日', today),
+              _statCard('今週', sumSince(const Duration(days: 7))),
+              _statCard('今月', sumSince(const Duration(days: 30))),
+            ],
+          ),
+          const SizedBox(height: 16),
+          Builder(
+            builder: (ctx) {
+              final goal = lib.settings.weeklyGoalMinutes;
+              final weekMin = sumSince(const Duration(days: 7)) ~/ 60;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '週間目標 $weekMin / $goal 分'
+                    '${weekMin >= goal ? ' 達成！' : ''}',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(
+                    value: goal == 0 ? 0 : (weekMin / goal).clamp(0.0, 1.0),
+                    minHeight: 12,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 16),
+          if (bySubject.isEmpty)
+            const Text(
+              'まだ記録がありません。タイマーで学習を記録しましょう。',
+              style: TextStyle(color: Colors.grey),
+            )
+          else
+            for (final e
+                in bySubject.entries.toList()
+                  ..sort((a, b) => b.value.compareTo(a.value)))
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    SizedBox(width: 56, child: Text(e.key)),
+                    Expanded(
+                      child: LinearProgressIndicator(
+                        value: e.value / maxSubject,
+                        minHeight: 12,
+                        color: Color(subjectColors[e.key] ?? 0xFF8A93A6),
+                        backgroundColor: Colors.grey.shade200,
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Text('${(e.value / 60).round()}分'),
+                  ],
+                ),
+              ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statCard(String label, int seconds) {
+    return Expanded(
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            children: [
+              Text(label, style: const TextStyle(color: Colors.grey)),
+              const SizedBox(height: 4),
+              Text(
+                seconds >= 3600
+                    ? '${(seconds / 3600).toStringAsFixed(1)}時間'
+                    : '${(seconds / 60).round()}分',
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
