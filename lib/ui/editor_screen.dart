@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -14,6 +15,7 @@ import '../services/ai_service.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import '../services/pencilkit.dart';
+import 'color_palette.dart';
 import 'paper_painter.dart';
 import 'pencilkit_screen.dart';
 
@@ -23,16 +25,29 @@ enum ShapeKind { line, rect, ellipse, arrow, triangle }
 
 const penPalette = <int>[
   0xFF1A1A2E,
+  0xFF000000,
+  0xFF455A64,
+  0xFF8A93A6,
+  0xFFB0BEC5,
   0xFF4C7DD9,
-  0xFFE05252,
+  0xFF1565C0,
+  0xFF2E9BE6,
+  0xFF26A6A0,
   0xFF2FA36B,
-  0xFFE08A2E,
-  0xFF7A5FD0,
-  0xFF2E8FB8,
-  0xFFD94C8A,
-  0xFF8A5A2B,
-  0xFF5A6B8A,
+  0xFF66BB6A,
+  0xFF9CCC65,
   0xFFFFD93B,
+  0xFFFFCA28,
+  0xFFE08A2E,
+  0xFFFF7043,
+  0xFFE05252,
+  0xFFD32F2F,
+  0xFFD94C8A,
+  0xFFEC407A,
+  0xFFEF7AA0,
+  0xFFAB47BC,
+  0xFF7A5FD0,
+  0xFF8A5A2B,
   0xFFFFFFFF,
 ];
 
@@ -87,6 +102,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   DateTime _lastStylus = DateTime.fromMillisecondsSinceEpoch(0);
   Offset? _hover;
   bool _movingSelection = false;
+  int? _activePointer;
+  int? _panPointer;
+  final List<int> _customColors = [];
+  Timer? _textLongPressTimer;
+  Offset? _longPressDownLocal;
+  bool _longPressFired = false;
+  TextItem? _draggingText;
+  Offset? _dragTextLastCanvas;
   InkPoint? _lastMovePoint;
   bool _erasing = false;
 
@@ -131,26 +154,136 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   bool _isStylus(PointerDeviceKind k) =>
       k == PointerDeviceKind.stylus || k == PointerDeviceKind.invertedStylus;
 
+  /// Hit-test text boxes using their real laid-out size (multi-line
+  /// aware), with generous padding so they are easy to tap/long-press.
+  TextItem? _textAt(InkPoint cp) {
+    for (final t in _page.texts.reversed) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: t.text,
+          style: TextStyle(
+            fontSize: t.size,
+            fontWeight: t.bold ? FontWeight.bold : FontWeight.normal,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: math.max(60, _page.canvasWidth - t.x));
+      final pad = 14 / _scale + 6;
+      final rect = Rect.fromLTWH(t.x, t.y, tp.width, tp.height).inflate(pad);
+      if (rect.contains(Offset(cp.x, cp.y))) return t;
+    }
+    return null;
+  }
+
+  void _cancelTextLongPress() {
+    _textLongPressTimer?.cancel();
+    _textLongPressTimer = null;
+    _longPressDownLocal = null;
+  }
+
+  /// Long-pressing a text box with ANY tool opens edit/delete.
+  void _armTextLongPress(PointerDownEvent e, InkPoint cp) {
+    _cancelTextLongPress();
+    _longPressFired = false;
+    final hit = _textAt(cp);
+    if (hit == null) return;
+    _longPressDownLocal = e.localPosition;
+    _textLongPressTimer = Timer(const Duration(milliseconds: 550), () {
+      if (!mounted) return;
+      _longPressFired = true;
+      // Drop any in-progress stroke/pan so the menu is not fighting it.
+      _liveStroke = null;
+      _livePoints = null;
+      _shapeStart = null;
+      _lasso = null;
+      _erasing = false;
+      _movingSelection = false;
+      _draggingText = null;
+      _lastPanLocal = null;
+      _tick.value++;
+      _textMenu(hit);
+    });
+  }
+
+  Future<void> _textMenu(TextItem t) async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.edit_outlined),
+              title: const Text('テキストを編集'),
+              onTap: () => Navigator.pop(ctx, 'edit'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.delete_outline, color: Colors.red),
+              title: const Text('テキストを削除', style: TextStyle(color: Colors.red)),
+              onTap: () => Navigator.pop(ctx, 'delete'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (action == 'edit') {
+      await _editText(t, InkPoint(t.x, t.y));
+    } else if (action == 'delete') {
+      _page.texts.remove(t);
+      _changed();
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('テキストを削除しました')));
+    }
+  }
+
   void _onDown(PointerDownEvent e) {
+    // A second touch (palm) while a stylus/mouse stroke is active must
+    // not cancel the stroke; pinch zoom is two-finger touch only.
+    if (_activePointer != null && e.pointer != _activePointer) {
+      if (_isStylus(e.kind) &&
+          _kinds[_activePointer] == PointerDeviceKind.touch) {
+        // Stylus takes over from a finger pan/draw.
+        _pointers.remove(_activePointer);
+        _kinds.remove(_activePointer);
+        _activePointer = null;
+        _panPointer = null;
+        _lastPanLocal = null;
+        _liveStroke = null;
+        _livePoints = null;
+        _shapeStart = null;
+        _draggingText = null;
+      } else {
+        return; // ignore palm / extra pointers entirely
+      }
+    }
     _pointers[e.pointer] = e.localPosition;
     _kinds[e.pointer] = e.kind;
     final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
     if (_isStylus(e.kind)) _lastStylus = DateTime.now();
 
-    // Two-finger pinch zoom.
-    if (_pointers.length == 2) {
+    // Two-finger pinch zoom (touch + touch only).
+    if (_pointers.length == 2 &&
+        _kinds.values.every((k) => k == PointerDeviceKind.touch)) {
       final pts = _pointers.values.toList();
       _pinchStartDist = (pts[0] - pts[1]).distance;
       _pinchStartScale = _scale;
       _pinchStartMid = (pts[0] + pts[1]) / 2;
       _pinchStartOffset = _offset;
+      _cancelTextLongPress();
       _livePoints = null;
       _liveStroke = null;
+      _shapeStart = null;
+      _activePointer = null;
+      _panPointer = null;
+      _lastPanLocal = null;
+      _draggingText = null;
       _tick.value++;
       return;
     }
     if (_pointers.length > 2) return;
 
+    final cp = _toCanvas(e.localPosition, e);
     final finger = e.kind == PointerDeviceKind.touch;
     // Palm rejection: ignore touch right after stylus contact.
     if (finger &&
@@ -158,16 +291,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         DateTime.now().difference(_lastStylus).inMilliseconds < 600) {
       return;
     }
-    if (finger && !settings.fingerDraws && _tool != Tool.text) {
+    _armTextLongPress(e, cp);
+    // Finger pans the view unless finger-drawing is on; text and shape
+    // tools always work with a finger (explicit tool choice).
+    if (finger &&
+        !settings.fingerDraws &&
+        _tool != Tool.text &&
+        _tool != Tool.shape) {
+      _panPointer = e.pointer;
+      _activePointer = e.pointer;
       _lastPanLocal = e.localPosition;
       return;
     }
     if (_tool == Tool.pan) {
-      _lastPanLocal = e.localPosition;
+      final hit = _textAt(cp);
+      _activePointer = e.pointer;
+      if (hit != null) {
+        // Drag the text box itself with the move tool.
+        _draggingText = hit;
+        _dragTextLastCanvas = Offset(cp.x, cp.y);
+      } else {
+        _panPointer = e.pointer;
+        _lastPanLocal = e.localPosition;
+      }
       return;
     }
 
-    final cp = _toCanvas(e.localPosition, e);
     if (_redSheet) {
       // Tap a hidden red stroke/text to reveal it.
       for (final s in _page.strokes) {
@@ -178,9 +327,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         }
       }
       for (final t in _page.texts) {
-        if (PagePainter.isReddish(t.colorValue) &&
-            (cp.x - t.x).abs() < 120 &&
-            (cp.y - t.y).abs() < 40) {
+        if (PagePainter.isReddish(t.colorValue) && _textAt(cp) == t) {
           setState(() => _revealed.add(t.id));
           return;
         }
@@ -188,6 +335,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return;
     }
 
+    _activePointer = e.pointer;
     switch (_tool) {
       case Tool.pen:
       case Tool.laser:
@@ -221,6 +369,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
           width: _width,
           points: _livePoints!,
+          shape: true,
         );
       case Tool.text:
         _tapText(cp);
@@ -259,6 +408,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (!_pointers.containsKey(e.pointer)) return;
     _pointers[e.pointer] = e.localPosition;
     if (_isStylus(e.kind)) _lastStylus = DateTime.now();
+    if (_longPressDownLocal != null &&
+        (e.localPosition - _longPressDownLocal!).distance > 14) {
+      _cancelTextLongPress();
+    }
 
     if (_pointers.length == 2 && _pinchStartDist > 0) {
       final pts = _pointers.values.toList();
@@ -276,8 +429,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       });
       return;
     }
+    if (_activePointer != null && e.pointer != _activePointer) return;
 
-    if (_lastPanLocal != null) {
+    if (_draggingText != null && _dragTextLastCanvas != null) {
+      final cp = _toCanvas(e.localPosition, e);
+      _draggingText!.x += cp.x - _dragTextLastCanvas!.dx;
+      _draggingText!.y += cp.y - _dragTextLastCanvas!.dy;
+      _dragTextLastCanvas = Offset(cp.x, cp.y);
+      _tick.value++;
+      return;
+    }
+
+    if (_lastPanLocal != null && e.pointer == _panPointer) {
       setState(() {
         _offset += e.localPosition - _lastPanLocal!;
         _lastPanLocal = e.localPosition;
@@ -301,6 +464,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           pen: s.pen,
           colorValue: s.colorValue,
           width: s.width,
+          shape: s.shape,
           points: s.points
               .map(
                 (p) => InkPoint(
@@ -330,6 +494,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
         width: _width,
         points: _livePoints!,
+        shape: true,
       );
       _tick.value++;
       return;
@@ -385,7 +550,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void _onUp(PointerEvent e) {
     _pointers.remove(e.pointer);
     _kinds.remove(e.pointer);
-    _lastPanLocal = null;
+    _cancelTextLongPress();
+    if (_pointers.length < 2) _pinchStartDist = 0;
+    // Only the pointer that started the action finishes it; a palm
+    // lifting must not finalize (or discard) a shape mid-drag.
+    if (_activePointer != null && e.pointer != _activePointer) return;
+    _activePointer = null;
+    if (e.pointer == _panPointer) {
+      _panPointer = null;
+      _lastPanLocal = null;
+    }
+    if (_longPressFired) {
+      _longPressFired = false;
+      return;
+    }
+    if (_draggingText != null) {
+      _draggingText = null;
+      _dragTextLastCanvas = null;
+      _changed();
+      return;
+    }
     if (_erasing) {
       _erasing = false;
       _changed();
@@ -408,16 +592,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return;
     }
     if (_liveStroke != null && _livePoints != null) {
-      if (_tool != Tool.laser && _livePoints!.isNotEmpty) {
+      // Ignore accidental taps with the shape tool (no drag = no shape).
+      var tooSmall = false;
+      if (_tool == Tool.shape && _shapeStart != null) {
+        var maxDx = 0.0, maxDy = 0.0;
+        for (final pt in _livePoints!) {
+          maxDx = math.max(maxDx, (pt.x - _shapeStart!.dx).abs());
+          maxDy = math.max(maxDy, (pt.y - _shapeStart!.dy).abs());
+        }
+        tooSmall = maxDx < 3 && maxDy < 3;
+      }
+      if (_tool != Tool.laser && _livePoints!.isNotEmpty && !tooSmall) {
         _history.push(_page.strokes);
         var pts = _tool == Tool.shape
             ? _livePoints!
             : smoothPoints(thinPoints(_livePoints!));
+        var isShape = _tool == Tool.shape;
         final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
         if (_tool == Tool.pen &&
             _pen != PenType.highlighter &&
             settings.shapeSnapEnabled) {
-          pts = recognizeShape(_livePoints!) ?? pts;
+          final recognized = recognizeShape(_livePoints!);
+          if (recognized != null) {
+            pts = recognized;
+            isShape = true;
+          }
         }
         _page.strokes.add(
           Stroke(
@@ -425,6 +624,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
             width: _width,
             points: pts,
+            shape: isShape,
           ),
         );
         _changed();
@@ -436,16 +636,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
-  Future<void> _tapText(InkPoint cp) async {
-    TextItem? existing;
-    for (final t in _page.texts) {
-      if ((cp.x - t.x).abs() < 160 &&
-          cp.y >= t.y - 6 &&
-          cp.y <= t.y + t.size + 14) {
-        existing = t;
-        break;
-      }
-    }
+  Future<void> _tapText(InkPoint cp) => _editText(_textAt(cp), cp);
+
+  Future<void> _editText(TextItem? existing, InkPoint cp) async {
     final controller = TextEditingController(text: existing?.text ?? '');
     var size = existing?.size ?? 20.0;
     var bold = existing?.bold ?? false;
@@ -486,13 +679,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           ),
           actions: [
             if (existing != null)
-              TextButton(
+              TextButton.icon(
                 onPressed: () {
                   _page.texts.remove(existing);
                   _changed();
                   Navigator.pop(ctx, false);
                 },
-                child: const Text('削除'),
+                icon: const Icon(Icons.delete_outline, color: Colors.red),
+                label: const Text('削除', style: TextStyle(color: Colors.red)),
               ),
             TextButton(
               onPressed: () => Navigator.pop(ctx, false),
@@ -506,7 +700,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         ),
       ),
     );
-    if (ok == true && controller.text.trim().isNotEmpty) {
+    if (ok == true && controller.text.trim().isEmpty && existing != null) {
+      _page.texts.remove(existing);
+      _changed();
+    } else if (ok == true && controller.text.trim().isNotEmpty) {
       if (existing != null) {
         existing
           ..text = controller.text
@@ -663,6 +860,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               itemBuilder: (_) => [
                 const PopupMenuItem(value: 'margin', child: Text('余白を追加・調整')),
                 const PopupMenuItem(value: 'paper', child: Text('用紙設定')),
+                const PopupMenuItem(
+                  value: 'paperSize',
+                  child: Text('紙のサイズ（書ける範囲）'),
+                ),
                 const PopupMenuItem(value: 'image', child: Text('画像を挿入')),
                 const PopupMenuItem(value: 'card', child: Text('暗記カードを作成')),
                 const PopupMenuItem(
@@ -755,64 +956,73 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                               child: Transform.scale(
                                 scale: _scale,
                                 alignment: Alignment.topLeft,
-                                child: SizedBox(
-                                  width: page.canvasWidth,
-                                  height: page.canvasHeight,
-                                  child: Stack(
-                                    children: [
-                                      Positioned.fill(
-                                        child: DecoratedBox(
-                                          decoration: BoxDecoration(
-                                            borderRadius: BorderRadius.circular(
-                                              10 / _scale,
-                                            ),
-                                            boxShadow: [
-                                              BoxShadow(
-                                                color: Colors.black.withValues(
-                                                  alpha: 0.22,
+                                child: OverflowBox(
+                                  alignment: Alignment.topLeft,
+                                  minWidth: page.canvasWidth,
+                                  maxWidth: page.canvasWidth,
+                                  minHeight: page.canvasHeight,
+                                  maxHeight: page.canvasHeight,
+                                  child: SizedBox(
+                                    width: page.canvasWidth,
+                                    height: page.canvasHeight,
+                                    child: Stack(
+                                      children: [
+                                        Positioned.fill(
+                                          child: DecoratedBox(
+                                            decoration: BoxDecoration(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    10 / _scale,
+                                                  ),
+                                              boxShadow: [
+                                                BoxShadow(
+                                                  color: Colors.black
+                                                      .withValues(alpha: 0.22),
+                                                  blurRadius: 28 / _scale,
+                                                  offset: Offset(0, 8 / _scale),
                                                 ),
-                                                blurRadius: 28 / _scale,
-                                                offset: Offset(0, 8 / _scale),
-                                              ),
-                                            ],
-                                          ),
-                                          child: ClipRRect(
-                                            borderRadius: BorderRadius.circular(
-                                              10 / _scale,
+                                              ],
                                             ),
-                                            child: _pageSurface(page),
-                                          ),
-                                        ),
-                                      ),
-                                      for (final img in page.images)
-                                        Positioned(
-                                          left: img.x,
-                                          top: img.y,
-                                          width: img.width,
-                                          height: img.height,
-                                          child: GestureDetector(
-                                            onPanUpdate: _tool == Tool.pan
-                                                ? (d) {
-                                                    img.x += d.delta.dx;
-                                                    img.y += d.delta.dy;
-                                                    _tick.value++;
-                                                  }
-                                                : null,
-                                            onPanEnd: (_) => _changed(),
-                                            onLongPress: () => _imageMenu(img),
-                                            child: Opacity(
-                                              opacity: img.opacity,
-                                              child: Transform.rotate(
-                                                angle: img.rotation,
-                                                child: Image.file(
-                                                  File(img.path),
-                                                  fit: BoxFit.cover,
-                                                ),
-                                              ),
+                                            child: ClipRRect(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    10 / _scale,
+                                                  ),
+                                              child: _pageSurface(page),
                                             ),
                                           ),
                                         ),
-                                    ],
+                                        for (final img in page.images)
+                                          Positioned(
+                                            left: img.x,
+                                            top: img.y,
+                                            width: img.width,
+                                            height: img.height,
+                                            child: GestureDetector(
+                                              onPanUpdate: _tool == Tool.pan
+                                                  ? (d) {
+                                                      img.x += d.delta.dx;
+                                                      img.y += d.delta.dy;
+                                                      _tick.value++;
+                                                    }
+                                                  : null,
+                                              onPanEnd: (_) => _changed(),
+                                              onLongPress: () =>
+                                                  _imageMenu(img),
+                                              child: Opacity(
+                                                opacity: img.opacity,
+                                                child: Transform.rotate(
+                                                  angle: img.rotation,
+                                                  child: Image.file(
+                                                    File(img.path),
+                                                    fit: BoxFit.cover,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
@@ -909,31 +1119,38 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   /// Pen settings panel like CollaNote/Goodnotes: pen cards with wave
   /// preview, color grid, width and opacity sliders.
   Future<void> _penSettingsSheet() async {
-    const colors = [
+    // 48 colors: neutrals + hue rows from vivid to pastel.
+    final colors = <int>[
       0xFF000000,
+      0xFF212121,
       0xFF37474F,
-      0xFF8A93A6,
-      0xFFD32F2F,
-      0xFFF44336,
-      0xFFFF7043,
-      0xFFF2A93B,
-      0xFFFFCA28,
-      0xFFFFD93B,
-      0xFF9CCC65,
-      0xFF3FA46A,
-      0xFF26A6A0,
-      0xFF2E9BE6,
-      0xFF1565C0,
-      0xFF5C6BC0,
-      0xFF7B61C9,
-      0xFFAB47BC,
-      0xFFEC407A,
-      0xFFEF7AA0,
+      0xFF455A64,
+      0xFF78909C,
+      0xFFB0BEC5,
+      0xFFD7CCC8,
+      0xFFFFFFFF,
+      for (final hue in [
+        0.0,
+        30.0,
+        55.0,
+        90.0,
+        140.0,
+        175.0,
+        205.0,
+        230.0,
+        262.0,
+        300.0,
+        330.0,
+      ])
+        for (final (sat, light) in [(0.85, 0.45), (0.75, 0.62), (0.65, 0.80)])
+          HSLColor.fromAHSL(1, hue, sat, light).toColor().toARGB32(),
       0xFF8D6E63,
       0xFF6D4C41,
-      0xFFFFFFFF,
-      0xFFF5F0E6,
+      0xFF5D4037,
+      0xFFA1887F,
+      0xFFFFF8E7,
       0xFFFFF3E0,
+      0xFFFCE4EC,
     ];
     await showModalBottomSheet<void>(
       context: context,
@@ -949,7 +1166,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           }
 
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -1079,7 +1296,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 16),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.add_circle_outline),
+                      label: const Text('自由な色を作る'),
+                      onPressed: () async {
+                        final picked = await showColorPalette(
+                          ctx,
+                          title: 'ペンの色',
+                          current: _color,
+                        );
+                        if (picked != null) {
+                          apply(() {
+                            _color = picked;
+                            if (!penPalette.contains(picked) &&
+                                !_customColors.contains(picked)) {
+                              _customColors.add(picked);
+                            }
+                          });
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       const SizedBox(width: 52, child: Text('幅')),
@@ -1123,8 +1364,45 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  Future<void> _shapeKindSheet() async {
+    final kind = await showModalBottomSheet<ShapeKind>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final (k, icon, label) in const [
+              (ShapeKind.line, Icons.horizontal_rule, '直線'),
+              (ShapeKind.rect, Icons.crop_square, '四角形'),
+              (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
+              (ShapeKind.triangle, Icons.change_history, '三角形'),
+              (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
+            ])
+              ListTile(
+                leading: Icon(icon),
+                title: Text(label),
+                trailing: _shape == k ? const Icon(Icons.check) : null,
+                onTap: () => Navigator.pop(ctx, k),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (kind != null && mounted) {
+      setState(() {
+        _shape = kind;
+        _tool = Tool.shape;
+      });
+    }
+  }
+
   Widget _toolbar(bool wide) {
-    Widget toolBtn(Tool t, IconData icon, String tip) {
+    Widget toolBtn(
+      Tool t,
+      IconData icon,
+      String tip, {
+      VoidCallback? onLongPress,
+    }) {
       final selected = _tool == t;
       final scheme = Theme.of(context).colorScheme;
       return Tooltip(
@@ -1132,6 +1410,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
           onTap: () => setState(() => _tool = t),
+          onLongPress: onLongPress,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
             width: 42,
@@ -1205,28 +1484,34 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             toolBtn(Tool.eraser, Icons.auto_fix_off, '部分消しゴム'),
             toolBtn(Tool.strokeEraser, Icons.layers_clear, 'ストローク消しゴム'),
             toolBtn(Tool.lasso, Icons.gesture, '投げ縄選択'),
-            toolBtn(Tool.shape, Icons.category_outlined, '図形'),
+            toolBtn(
+              Tool.shape,
+              Icons.category_outlined,
+              '図形（長押しで種類選択）',
+              onLongPress: _shapeKindSheet,
+            ),
             if (_tool == Tool.shape)
-              PopupMenuButton<ShapeKind>(
-                initialValue: _shape,
-                onSelected: (s) => setState(() => _shape = s),
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: ShapeKind.line, child: Text('直線')),
-                  PopupMenuItem(value: ShapeKind.rect, child: Text('四角形')),
-                  PopupMenuItem(value: ShapeKind.ellipse, child: Text('楕円')),
-                  PopupMenuItem(value: ShapeKind.triangle, child: Text('三角形')),
-                  PopupMenuItem(value: ShapeKind.arrow, child: Text('矢印')),
-                ],
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 4),
-                  child: Icon(Icons.arrow_drop_down),
+              for (final (kind, icon, label) in const [
+                (ShapeKind.line, Icons.horizontal_rule, '直線'),
+                (ShapeKind.rect, Icons.crop_square, '四角形'),
+                (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
+                (ShapeKind.triangle, Icons.change_history, '三角形'),
+                (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 2),
+                  child: ChoiceChip(
+                    avatar: Icon(icon, size: 16),
+                    label: Text(label),
+                    selected: _shape == kind,
+                    onSelected: (_) => setState(() => _shape = kind),
+                  ),
                 ),
-              ),
             toolBtn(Tool.text, Icons.text_fields, 'テキスト'),
             toolBtn(Tool.laser, Icons.highlight, 'レーザーポインター'),
             toolBtn(Tool.pan, Icons.pan_tool_outlined, '移動'),
             const VerticalDivider(width: 16),
-            for (final c in penPalette.take(wide ? 12 : 8))
+            for (final c in [...penPalette, ..._customColors])
               GestureDetector(
                 onTap: () => setState(() {
                   _color = c;
@@ -1250,6 +1535,41 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ),
                 ),
               ),
+            Tooltip(
+              message: '自由な色を追加',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () async {
+                  final picked = await showColorPalette(
+                    context,
+                    title: 'ペンの色',
+                    current: _color,
+                  );
+                  if (picked != null && mounted) {
+                    setState(() {
+                      _color = picked;
+                      if (!penPalette.contains(picked) &&
+                          !_customColors.contains(picked)) {
+                        _customColors.add(picked);
+                      }
+                      if (_tool == Tool.eraser || _tool == Tool.strokeEraser) {
+                        _tool = Tool.pen;
+                      }
+                    });
+                  }
+                },
+                child: Container(
+                  width: 28,
+                  height: 28,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.grey.shade500),
+                  ),
+                  child: const Icon(Icons.add, size: 18),
+                ),
+              ),
+            ),
             const SizedBox(width: 8),
             const Text('太さ', style: TextStyle(fontSize: 12)),
             SizedBox(
@@ -1302,6 +1622,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       pen: s.pen,
                       colorValue: s.colorValue,
                       width: s.width,
+                      shape: s.shape,
                       points: s.points
                           .map(
                             (p) => InkPoint(
@@ -1519,6 +1840,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _marginSheet();
       case 'paper':
         await _paperSheet();
+      case 'paperSize':
+        await _paperSizeSheet();
       case 'image':
         await _insertImage();
       case 'card':
@@ -1970,6 +2293,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             pen: s.pen,
             colorValue: s.colorValue,
             width: s.width,
+            shape: s.shape,
             points: s.points
                 .map(
                   (pt) => InkPoint(
@@ -2001,6 +2325,101 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
     setState(() => _fitPending = true);
     _changed();
+  }
+
+  /// Enlarge the writable canvas. Existing ink/text/images stay put;
+  /// the page only ever grows (never clips content). For PDF pages the
+  /// right/bottom margins grow instead.
+  Future<void> _paperSizeSheet() async {
+    const sizes = <(String, double, double)>[
+      ('A4', 595, 842),
+      ('A4大きめ', 720, 1018),
+      ('A3', 842, 1191),
+      ('特大（A2）', 1191, 1684),
+      ('横長', 1191, 842),
+      ('縦長', 842, 1684),
+      ('正方形・大', 1100, 1100),
+    ];
+    var applyAll = false;
+    final picked = await showModalBottomSheet<(double, double)>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 16, 20, 4),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '紙のサイズ（書ける範囲を広げる）',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 20),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    '現在: ${_page.canvasWidth.round()} × '
+                    '${_page.canvasHeight.round()}（書いた内容はそのまま残ります）',
+                    style: const TextStyle(color: Colors.grey),
+                  ),
+                ),
+              ),
+              SwitchListTile(
+                title: const Text('全ページに適用'),
+                value: applyAll,
+                onChanged: (v) => setLocal(() => applyAll = v),
+              ),
+              for (final (label, w, h) in sizes)
+                ListTile(
+                  leading: const Icon(Icons.crop_free),
+                  title: Text(label),
+                  subtitle: Text('${w.round()} × ${h.round()}'),
+                  onTap: () => Navigator.pop(ctx, (w, h)),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final (tw, th) = picked;
+    for (final pg in applyAll ? _note!.pages : [_page]) {
+      if (pg.isPdf) {
+        pg.marginRight += math.max(0, tw - pg.canvasWidth);
+        pg.marginBottom += math.max(0, th - pg.canvasHeight);
+      } else {
+        // Keep at least the existing content bounds so nothing is cut off.
+        var needW = tw, needH = th;
+        for (final st in pg.strokes) {
+          needW = math.max(needW, st.bounds.right + 40);
+          needH = math.max(needH, st.bounds.bottom + 40);
+        }
+        for (final t in pg.texts) {
+          needW = math.max(needW, t.x + 240);
+          needH = math.max(needH, t.y + t.size * 2);
+        }
+        for (final im in pg.images) {
+          needW = math.max(needW, im.x + im.width + 20);
+          needH = math.max(needH, im.y + im.height + 20);
+        }
+        pg.width = math.max(pg.width, needW);
+        pg.height = math.max(pg.height, needH);
+      }
+    }
+    setState(() => _fitPending = true);
+    _changed();
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          '紙を ${_page.canvasWidth.round()} × ${_page.canvasHeight.round()} に広げました',
+        ),
+      ),
+    );
   }
 
   Future<void> _paperSheet() async {
@@ -2035,14 +2454,31 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       ),
                   ],
                 ),
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text('罫線の間隔（横罫線・方眼・ドット共通）'),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (label, value) in spacingPresets)
+                      ChoiceChip(
+                        label: Text('$label ${value.round()}'),
+                        selected: spacing == value,
+                        onSelected: (_) => setLocal(() => spacing = value),
+                      ),
+                  ],
+                ),
                 Row(
                   children: [
-                    const Text('罫線間隔'),
+                    const Text('細かく調整'),
                     Expanded(
                       child: Slider(
-                        value: spacing,
-                        min: 16,
-                        max: 64,
+                        value: spacing.clamp(14, 80),
+                        min: 14,
+                        max: 80,
                         onChanged: (v) => setLocal(() => spacing = v),
                       ),
                     ),
@@ -2320,6 +2756,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   @override
   void dispose() {
+    _textLongPressTimer?.cancel();
     _tick.dispose();
     _notifier.saveNow();
     super.dispose();

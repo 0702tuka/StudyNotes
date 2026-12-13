@@ -295,7 +295,7 @@ class PagePainter extends CustomPainter {
           ),
         ),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: size.width - t.x);
+      )..layout(maxWidth: (size.width - t.x).clamp(40, double.infinity));
       tp.paint(canvas, Offset(t.x, t.y));
     }
 

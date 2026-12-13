@@ -67,7 +67,8 @@ double strokeWidthAt(Stroke s, InkPoint p) {
 /// with round caps; constant-width pens use a single smooth path.
 void paintStroke(Canvas canvas, Stroke s) {
   if (s.points.isEmpty) return;
-  final color = Color(s.colorValue).withValues(alpha: s.pen.opacity);
+  final base = Color(s.colorValue);
+  final color = base.withValues(alpha: base.a * s.pen.opacity);
   final paint = Paint()
     ..color = color
     ..style = PaintingStyle.stroke
@@ -85,6 +86,16 @@ void paintStroke(Canvas canvas, Stroke s) {
       strokeWidthAt(s, pts.first) / 2,
       paint,
     );
+    return;
+  }
+  if (s.shape) {
+    // Shape strokes: exact straight segments, sharp corners, even width.
+    paint.strokeWidth = s.width * s.pen.widthMultiplier;
+    final path = Path()..moveTo(pts.first.x, pts.first.y);
+    for (var i = 1; i < pts.length; i++) {
+      path.lineTo(pts[i].x, pts[i].y);
+    }
+    canvas.drawPath(path, paint);
     return;
   }
   if (s.pen.pressureSensitive) {

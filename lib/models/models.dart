@@ -111,6 +111,7 @@ class Stroke {
     required this.colorValue,
     required this.width,
     required this.points,
+    this.shape = false,
   }) : id = id ?? newId();
 
   final String id;
@@ -118,6 +119,11 @@ class Stroke {
   final int colorValue;
   final double width;
   final List<InkPoint> points;
+
+  /// True for shape-tool / recognized-shape strokes: rendered with
+  /// straight segments so corners stay sharp instead of being rounded
+  /// by the freehand curve interpolation.
+  final bool shape;
 
   ({double left, double top, double right, double bottom}) get bounds {
     var l = double.infinity, t = double.infinity;
@@ -153,14 +159,20 @@ class Stroke {
     return math.sqrt(ddx * ddx + ddy * ddy);
   }
 
-  Stroke copyWithPoints(List<InkPoint> pts) =>
-      Stroke(pen: pen, colorValue: colorValue, width: width, points: pts);
+  Stroke copyWithPoints(List<InkPoint> pts) => Stroke(
+    pen: pen,
+    colorValue: colorValue,
+    width: width,
+    points: pts,
+    shape: shape,
+  );
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'pen': pen.name,
     'color': colorValue,
     'width': width,
+    if (shape) 'shape': true,
     'points': points.map((p) => p.toJson()).toList(),
   };
 
@@ -169,6 +181,7 @@ class Stroke {
     pen: PenType.fromName(j['pen'] as String?),
     colorValue: (j['color'] as num).toInt(),
     width: (j['width'] as num).toDouble(),
+    shape: j['shape'] as bool? ?? false,
     points: (j['points'] as List)
         .map((e) => InkPoint.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -253,11 +266,23 @@ class ImageItem {
 /// canvas is expanded by the four margins (StudyNotes's signature feature):
 /// the original PDF is never modified; margins + ink are stored separately
 /// and the whole expanded canvas scrolls/zooms as one surface.
+/// Ruling-spacing presets (label, spacing in points) shared by the
+/// editor paper settings and the new-note screen. Applies to lined,
+/// grid, dots and the other ruled templates.
+const spacingPresets = <(String, double)>[
+  ('極細', 18),
+  ('細い', 24),
+  ('標準', 32),
+  ('広い', 40),
+  ('特広', 52),
+  ('最大', 72),
+];
+
 class NotePage {
   NotePage({
     String? id,
-    this.width = 595,
-    this.height = 842,
+    this.width = 720,
+    this.height = 1018,
     this.paper = PaperTemplate.lined,
     this.paperColorValue = 0xFFFFFFFF,
     this.lineColorValue = 0xFFB9C8E8,
@@ -283,7 +308,8 @@ class NotePage {
 
   final String id;
 
-  /// Paper size in points (A4 = 595x842). Ignored for PDF pages.
+  /// Paper size in points (default is a roomy A4 ratio, 720x1018;
+  /// A4 = 595x842). Ignored for PDF pages.
   double width, height;
   PaperTemplate paper;
   int paperColorValue;

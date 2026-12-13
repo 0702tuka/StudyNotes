@@ -61,6 +61,64 @@ void main() {
     expect(note.pages.single.strokes.single.points.length, greaterThan(1));
     await tester.pump(const Duration(milliseconds: 800)); // autosave debounce
   });
+
+  testWidgets('shape tool adds a closed rectangle stroke (mouse + finger)', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.category_outlined));
+    await tester.pump();
+    expect(find.text('四角形'), findsOneWidget);
+    await tester.tap(find.text('四角形'));
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorScreen));
+    // Mouse drag.
+    var gesture = await tester.startGesture(
+      center - const Offset(60, 40),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(120, 80));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.strokes.length, 1);
+    final rect = note.pages.single.strokes.single;
+    expect(rect.shape, isTrue);
+    expect(rect.points.length, 5);
+    expect(rect.points.first.x, rect.points.last.x);
+    expect(rect.points.first.y, rect.points.last.y);
+    // Finger drag also draws shapes even with finger-draw off.
+    gesture = await tester.startGesture(
+      center + const Offset(-40, 90),
+      kind: PointerDeviceKind.touch,
+    );
+    await gesture.moveBy(const Offset(90, 60));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.strokes.length, 2);
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('long-pressing a text box offers delete', (tester) async {
+    note.pages.single.texts.add(
+      TextItem(x: 300, y: 470, text: '消したい文字', size: 24),
+    );
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorScreen));
+    final gesture = await tester.startGesture(
+      center,
+      kind: PointerDeviceKind.mouse,
+    );
+    await tester.pump(const Duration(milliseconds: 700));
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(find.text('テキストを削除'), findsOneWidget);
+    await tester.tap(find.text('テキストを削除'));
+    await tester.pumpAndSettle();
+    expect(note.pages.single.texts, isEmpty);
+    await tester.pump(const Duration(milliseconds: 800));
+  });
 }
 
 class _SeededNotifier extends LibraryNotifier {

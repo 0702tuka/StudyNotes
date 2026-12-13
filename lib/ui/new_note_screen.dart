@@ -64,9 +64,12 @@ const _categories = <String, List<_PaperChoice>>{
 };
 
 const _sizes = <String, (double, double)>{
-  'A4': (595, 842),
   'A5': (420, 595),
   'B5': (516, 729),
+  'A4': (595, 842),
+  'A4大きめ': (720, 1018),
+  'A3': (842, 1191),
+  '特大': (1191, 1684),
   'レター': (612, 792),
 };
 
@@ -76,7 +79,8 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
   String _coverStyle = 'pop';
   int _coverColor = 0xFF2E9BE6;
   _PaperChoice _paperChoice = _categories['ベーシック']![1];
-  String _sizeName = 'A4';
+  String _sizeName = 'A4大きめ';
+  double _spacing = 32;
   bool _landscape = false;
   bool _initialized = false;
 
@@ -104,6 +108,7 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
           paper: _paperChoice.paper,
           paperColorValue: _paperChoice.paperColor,
           lineColorValue: _paperChoice.lineColor,
+          spacing: _spacing,
         ),
       ],
     );
@@ -133,7 +138,10 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(8),
-        child: CustomPaint(painter: _MiniPaperPainter(c), size: Size.infinite),
+        child: CustomPaint(
+          painter: _MiniPaperPainter(c, _spacing),
+          size: Size.infinite,
+        ),
       ),
     );
   }
@@ -277,23 +285,22 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
           ),
           const SizedBox(height: 24),
           // Size + orientation
-          Row(
+          const Text(
+            'サイズ',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              const Text(
-                'サイズ',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-              ),
-              const SizedBox(width: 12),
               for (final name in _sizes.keys)
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    label: Text(name),
-                    selected: _sizeName == name,
-                    onSelected: (_) => setState(() => _sizeName = name),
-                  ),
+                ChoiceChip(
+                  label: Text(name),
+                  selected: _sizeName == name,
+                  onSelected: (_) => setState(() => _sizeName = name),
                 ),
-              const Spacer(),
               SegmentedButton<bool>(
                 segments: const [
                   ButtonSegment(value: false, label: Text('縦向き')),
@@ -302,6 +309,24 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                 selected: {_landscape},
                 onSelectionChanged: (s) => setState(() => _landscape = s.first),
               ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            '罫線の間隔',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final (label, value) in spacingPresets)
+                ChoiceChip(
+                  label: Text('$label ${value.round()}'),
+                  selected: _spacing == value,
+                  onSelected: (_) => setState(() => _spacing = value),
+                ),
             ],
           ),
           const SizedBox(height: 24),
@@ -464,8 +489,9 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
 
 /// Mini paper ruling preview reusing the real paper painter.
 class _MiniPaperPainter extends CustomPainter {
-  _MiniPaperPainter(this.choice);
+  _MiniPaperPainter(this.choice, this.spacing);
   final _PaperChoice choice;
+  final double spacing;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -474,10 +500,11 @@ class _MiniPaperPainter extends CustomPainter {
       Offset.zero & size,
       choice.paper,
       Color(choice.lineColor),
-      14,
+      spacing * 0.45,
     );
   }
 
   @override
-  bool shouldRepaint(_MiniPaperPainter old) => old.choice != choice;
+  bool shouldRepaint(_MiniPaperPainter old) =>
+      old.choice != choice || old.spacing != spacing;
 }
