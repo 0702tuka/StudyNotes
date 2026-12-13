@@ -10,11 +10,13 @@ import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import 'analytics_screen.dart';
 import 'color_palette.dart';
+import 'cover_design.dart';
 import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'recording_screen.dart';
 import 'flashcards_screen.dart';
 import 'lock_screen.dart';
+import 'new_note_screen.dart';
 import 'print_pdf_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
@@ -504,53 +506,60 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Container(
+            SizedBox(
               height: 84,
               width: double.infinity,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Color.lerp(Color(note.colorValue), Colors.white, 0.25)!,
-                    Color.lerp(Color(note.colorValue), Colors.black, 0.18)!,
-                  ],
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                ),
-              ),
-              padding: const EdgeInsets.all(12),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+              child: Stack(
+                fit: StackFit.expand,
                 children: [
-                  Row(
-                    children: [
-                      Icon(
-                        note.isPdfNote ? Icons.picture_as_pdf : Icons.edit_note,
-                        color: Colors.white,
-                        size: 28,
-                      ),
-                      if (note.locked) ...[
-                        const SizedBox(width: 6),
-                        const Icon(Icons.lock, color: Colors.white, size: 20),
-                      ],
-                    ],
+                  CoverDesign(
+                    style: note.coverStyle,
+                    colorValue: note.colorValue,
                   ),
-                  const Spacer(),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.black.withValues(alpha: 0.28),
-                      borderRadius: BorderRadius.circular(999),
-                    ),
-                    child: Text(
-                      note.subject,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.bold,
-                      ),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              note.isPdfNote
+                                  ? Icons.picture_as_pdf
+                                  : Icons.edit_note,
+                              color: Colors.white,
+                              size: 28,
+                            ),
+                            if (note.locked) ...[
+                              const SizedBox(width: 6),
+                              const Icon(
+                                Icons.lock,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                            ],
+                          ],
+                        ),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.28),
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            note.subject,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
@@ -987,103 +996,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _createNote() async {
-    final settings = ref.read(libraryProvider)!.settings;
-    final title = TextEditingController(text: '新しいノート');
-    final lib0 = ref.read(libraryProvider)!;
-    var folderId = _folderId;
-    var paper = settings.defaultPaper;
-    var size = (595.0, 842.0);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => AlertDialog(
-          title: const Text('新しいノート'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: title,
-                  autofocus: true,
-                  decoration: const InputDecoration(labelText: 'タイトル'),
-                ),
-                DropdownButtonFormField<String?>(
-                  initialValue: folderId,
-                  decoration: const InputDecoration(labelText: 'フォルダ'),
-                  items: [
-                    const DropdownMenuItem<String?>(
-                      value: null,
-                      child: Text('フォルダなし'),
-                    ),
-                    for (final f in lib0.folders)
-                      DropdownMenuItem<String?>(
-                        value: f.id,
-                        child: Text(
-                          '${f.parentId == null ? '' : '└ '}${f.name}',
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => setLocal(() => folderId = v),
-                ),
-                DropdownButtonFormField<PaperTemplate>(
-                  initialValue: paper,
-                  decoration: const InputDecoration(labelText: '用紙'),
-                  items: PaperTemplate.values
-                      .map(
-                        (p) => DropdownMenuItem(value: p, child: Text(p.label)),
-                      )
-                      .toList(),
-                  onChanged: (v) => setLocal(() => paper = v ?? paper),
-                ),
-                DropdownButtonFormField<(double, double)>(
-                  initialValue: size,
-                  decoration: const InputDecoration(labelText: 'サイズ'),
-                  items: const [
-                    DropdownMenuItem(value: (595.0, 842.0), child: Text('A4')),
-                    DropdownMenuItem(value: (420.0, 595.0), child: Text('A5')),
-                    DropdownMenuItem(value: (516.0, 729.0), child: Text('B5')),
-                    DropdownMenuItem(value: (612.0, 792.0), child: Text('レター')),
-                    DropdownMenuItem(
-                      value: (842.0, 595.0),
-                      child: Text('A4 横向き'),
-                    ),
-                  ],
-                  onChanged: (v) => setLocal(() => size = v ?? size),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('キャンセル'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('作成'),
-            ),
-          ],
-        ),
-      ),
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => NewNoteScreen(folderId: _folderId)),
     );
-    if (ok != true) return;
-    final folder = lib0.folders.where((f) => f.id == folderId).firstOrNull;
-    final note = Note(
-      title: title.text.trim().isEmpty ? '新しいノート' : title.text.trim(),
-      subject: folder?.name ?? 'その他',
-      colorValue: folder?.colorValue ?? 0xFF4C7DD9,
-      folderId: folderId,
-      pages: [NotePage(width: size.$1, height: size.$2, paper: paper)],
-    );
-    ref
-        .read(libraryProvider.notifier)
-        .mutate((lib) => lib.notes.insert(0, note));
-    if (mounted) {
-      await Navigator.push(
-        context,
-        MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
-      );
-    }
   }
 
   Future<void> _importPdf() async {

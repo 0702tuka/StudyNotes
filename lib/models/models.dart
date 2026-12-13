@@ -386,6 +386,7 @@ class Note {
     List<NotePage>? pages,
     this.sourcePdfName,
     this.locked = false,
+    this.coverStyle = 'pop',
   }) : id = id ?? newId(),
        tags = tags ?? [],
        createdAt = createdAt ?? DateTime.now(),
@@ -405,6 +406,9 @@ class Note {
   final List<NotePage> pages;
   final String? sourcePdfName;
   bool locked;
+
+  /// Cover design preset id (pop/solid/gradient/dots/stripes/check).
+  String coverStyle;
 
   bool get isPdfNote => pages.any((p) => p.isPdf);
   int get strokeCount => pages.fold(0, (a, p) => a + p.strokes.length);
@@ -438,6 +442,7 @@ class Note {
     'pages': pages.map((p) => p.toJson()).toList(),
     if (sourcePdfName != null) 'sourcePdfName': sourcePdfName,
     'locked': locked,
+    'coverStyle': coverStyle,
   };
 
   factory Note.fromJson(Map<String, dynamic> j) => Note(
@@ -456,6 +461,7 @@ class Note {
         .toList(),
     sourcePdfName: j['sourcePdfName'] as String?,
     locked: j['locked'] as bool? ?? false,
+    coverStyle: j['coverStyle'] as String? ?? 'pop',
   );
 }
 

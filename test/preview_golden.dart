@@ -10,6 +10,7 @@ import 'package:studynote/services/library_provider.dart';
 import 'package:studynote/services/storage.dart';
 import 'package:studynote/ui/editor_screen.dart';
 import 'package:studynote/ui/home_screen.dart';
+import 'package:studynote/ui/new_note_screen.dart';
 import 'package:studynote/ui/theme.dart';
 
 // Generates layout preview PNGs (goldens) for Windows / iPad / phone sizes.
@@ -184,6 +185,12 @@ void main() {
       const Size(390, 844),
       const HomeScreen(),
       'goldens/phone_home.png',
+    );
+    await shot(
+      tester,
+      const Size(1180, 820),
+      const NewNoteScreen(),
+      'goldens/new_note.png',
     );
   });
 }
