@@ -185,6 +185,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         AppBar(
           title: const Text('ノート'),
           actions: [
+            if (!wide)
+              IconButton(
+                tooltip: 'ゴミ箱',
+                icon: Icon(
+                  Icons.delete_outline,
+                  color: _filter == _Filter.trash
+                      ? Theme.of(context).colorScheme.primary
+                      : null,
+                ),
+                onPressed: () => setState(
+                  () => _filter = _filter == _Filter.trash
+                      ? _Filter.all
+                      : _Filter.trash,
+                ),
+              ),
             PopupMenuButton<_Sort>(
               tooltip: '並べ替え',
               initialValue: _sort,
@@ -213,7 +228,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: 12),
             children: [
-              for (final f in _Filter.values)
+              for (final f in [_Filter.all, _Filter.recent])
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
                   child: ChoiceChip(
@@ -227,15 +242,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onSelected: (_) => setState(() => _filter = f),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: ChoiceChip(
-                  avatar: const Icon(Icons.folder_open_outlined, size: 16),
-                  label: const Text('すべてのノート'),
-                  selected: _folderId == null,
-                  onSelected: (_) => setState(() => _folderId = null),
-                ),
-              ),
               for (final f in lib.folders)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
@@ -247,7 +253,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         size: 16,
                         color: Color(f.colorValue),
                       ),
-                      label: Text(f.name),
+                      label: Text('${f.parentId == null ? '' : '└ '}${f.name}'),
                       selected: _folderId == f.id,
                       onSelected: (_) async {
                         if (f.locked && _folderId != f.id) {
@@ -856,6 +862,109 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
+  Future<int?> _pickColor(int current) async {
+    const palette = [
+      0xFF4C7DD9,
+      0xFFE85D75,
+      0xFFF2A93B,
+      0xFF3FA46A,
+      0xFF7B61C9,
+      0xFF2E9BE6,
+      0xFFEF7AA0,
+      0xFF8A93A6,
+      0xFF26A6A0,
+      0xFFD32F2F,
+      0xFF5C6BC0,
+      0xFF9CCC65,
+      0xFFFFCA28,
+      0xFF8D6E63,
+      0xFF455A64,
+      0xFFAB47BC,
+      0xFFEC407A,
+      0xFF66BB6A,
+      0xFF42A5F5,
+      0xFF78909C,
+    ];
+    var r = (current >> 16) & 0xFF;
+    var g = (current >> 8) & 0xFF;
+    var b = current & 0xFF;
+    return showDialog<int>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('フォルダの色'),
+          content: SizedBox(
+            width: 320,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final c in palette)
+                      InkWell(
+                        onTap: () => Navigator.pop(ctx, c),
+                        child: CircleAvatar(
+                          backgroundColor: Color(c),
+                          radius: 18,
+                          child: c == current
+                              ? const Icon(
+                                  Icons.check,
+                                  color: Colors.white,
+                                  size: 18,
+                                )
+                              : null,
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: Color.fromARGB(255, r, g, b),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                for (final (label, value, set) in [
+                  ('赤', r, (int v) => r = v),
+                  ('緑', g, (int v) => g = v),
+                  ('青', b, (int v) => b = v),
+                ])
+                  Row(
+                    children: [
+                      SizedBox(width: 28, child: Text(label)),
+                      Expanded(
+                        child: Slider(
+                          value: value.toDouble(),
+                          min: 0,
+                          max: 255,
+                          onChanged: (v) => setLocal(() => set(v.round())),
+                        ),
+                      ),
+                      SizedBox(width: 36, child: Text('$value')),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () =>
+                  Navigator.pop(ctx, Color.fromARGB(255, r, g, b).toARGB32()),
+              child: const Text('この色にする'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _folderMenu(Folder folder) async {
     final action = await showModalBottomSheet<String>(
       context: context,
@@ -869,8 +978,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               onTap: () => Navigator.pop(ctx, 'rename'),
             ),
             ListTile(
+              leading: const Icon(Icons.palette_outlined),
+              title: const Text('色を変更'),
+              onTap: () => Navigator.pop(ctx, 'color'),
+            ),
+            ListTile(
               leading: const Icon(Icons.create_new_folder_outlined),
-              title: const Text('サブフォルダを作成'),
+              title: const Text('フォルダの中にフォルダを作成'),
               onTap: () => Navigator.pop(ctx, 'sub'),
             ),
             ListTile(
@@ -892,6 +1006,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       final name = await _textDialog('フォルダ名', folder.name);
       if (name != null && name.trim().isNotEmpty) {
         notifier.mutate((_) => folder.name = name.trim());
+      }
+    } else if (action == 'color') {
+      final picked = await _pickColor(folder.colorValue);
+      if (picked != null) {
+        notifier.mutate((_) => folder.colorValue = picked);
       }
     } else if (action == 'sub') {
       await _createFolder(folder.id);
@@ -928,7 +1047,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ListTile(
               leading: const Icon(Icons.note_add_outlined),
               title: const Text('新しいノート'),
-              subtitle: const Text('用紙・教科を選んで作成'),
+              subtitle: const Text('用紙・フォルダを選んで作成'),
               onTap: () => Navigator.pop(ctx, 'note'),
             ),
             ListTile(
@@ -969,7 +1088,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _createNote() async {
     final settings = ref.read(libraryProvider)!.settings;
     final title = TextEditingController(text: '新しいノート');
-    var subject = _subject ?? '数学';
+    final lib0 = ref.read(libraryProvider)!;
+    var folderId = _folderId;
     var paper = settings.defaultPaper;
     var size = (595.0, 842.0);
     final ok = await showDialog<bool>(
@@ -986,13 +1106,23 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   autofocus: true,
                   decoration: const InputDecoration(labelText: 'タイトル'),
                 ),
-                DropdownButtonFormField<String>(
-                  initialValue: subject,
-                  decoration: const InputDecoration(labelText: '教科'),
-                  items: subjectColors.keys
-                      .map((s) => DropdownMenuItem(value: s, child: Text(s)))
-                      .toList(),
-                  onChanged: (v) => setLocal(() => subject = v ?? subject),
+                DropdownButtonFormField<String?>(
+                  initialValue: folderId,
+                  decoration: const InputDecoration(labelText: 'フォルダ'),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('フォルダなし'),
+                    ),
+                    for (final f in lib0.folders)
+                      DropdownMenuItem<String?>(
+                        value: f.id,
+                        child: Text(
+                          '${f.parentId == null ? '' : '└ '}${f.name}',
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) => setLocal(() => folderId = v),
                 ),
                 DropdownButtonFormField<PaperTemplate>(
                   initialValue: paper,
@@ -1036,11 +1166,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ),
     );
     if (ok != true) return;
+    final folder = lib0.folders.where((f) => f.id == folderId).firstOrNull;
     final note = Note(
       title: title.text.trim().isEmpty ? '新しいノート' : title.text.trim(),
-      subject: subject,
-      colorValue: subjectColors[subject] ?? 0xFF4C7DD9,
-      folderId: _folderId,
+      subject: folder?.name ?? 'その他',
+      colorValue: folder?.colorValue ?? 0xFF4C7DD9,
+      folderId: folderId,
       pages: [NotePage(width: size.$1, height: size.$2, paper: paper)],
     );
     ref
