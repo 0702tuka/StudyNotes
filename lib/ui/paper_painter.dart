@@ -592,6 +592,368 @@ void paintPaper(
       table([0.24, 0.5, 0.26], s * 1.7, headers: ['教科', '範囲', '対策'], top: 52);
     case PaperTemplate.mistakeNote:
       table([0.34, 0.33, 0.33], s * 2.4, headers: ['間違えた問題', '正しい解き方', 'ポイント']);
+    case PaperTemplate.splitTB:
+      hLine(r.center.dy, null, null, strong);
+      for (var y = r.top + s; y < r.bottom; y += s) {
+        if ((y - r.center.dy).abs() > 2) hLine(y);
+      }
+    case PaperTemplate.comparisonTable:
+      table([0.24, 0.38, 0.38], s * 1.9, headers: ['項目', 'A', 'B']);
+    case PaperTemplate.qaSheet:
+      table([0.5, 0.5], s * 1.9, headers: ['問題', '答え']);
+    case PaperTemplate.problemAnswerExplain:
+      table([0.36, 0.3, 0.34], s * 2.6, headers: ['問題', '解答', '解説']);
+    case PaperTemplate.logGrid:
+    case PaperTemplate.semiLogGrid:
+      // Log-spaced lines per decade (1..9), repeated.
+      final decades = 3;
+      void logLines(bool vertical) {
+        final span = vertical ? r.width : r.height;
+        final decadeSpan = span / decades;
+        for (var d = 0; d < decades; d++) {
+          for (var i = 1; i <= 9; i++) {
+            final t = (d + math.log(i) / math.ln10) / decades;
+            final p = i == 1 ? strong : paint;
+            if (vertical) {
+              vLine(r.left + span * t, null, null, p);
+            } else {
+              hLine(r.top + span * t, null, null, p);
+            }
+          }
+          // ignore: unused_local_variable
+          final _ = decadeSpan;
+        }
+      }
+
+      paint.color = faint;
+      if (paper == PaperTemplate.logGrid) {
+        logLines(true);
+        logLines(false);
+      } else {
+        gridLines(s);
+        paint.color = lineColor;
+        logLines(false);
+      }
+      label(
+        paper == PaperTemplate.logGrid ? '両対数方眼' : '片対数方眼',
+        Offset(r.left + 6, r.top + 4),
+        size: 12,
+      );
+    case PaperTemplate.proofSheet:
+      table([0.55, 0.45], s * 2.2, headers: ['主張・式', '根拠・理由']);
+      label('仮定：', Offset(r.left + 6, r.top + s * 2.2 + 4), size: 11);
+    case PaperTemplate.probabilityTree:
+      // Tree diagram guides: root + branching levels.
+      final levels = 4;
+      var nodes = <Offset>[Offset(r.left + 40, r.center.dy)];
+      for (var lv = 0; lv < levels; lv++) {
+        final next = <Offset>[];
+        final x = r.left + 40 + (r.width - 80) * (lv + 1) / levels;
+        for (final n in nodes) {
+          final spread = r.height / math.pow(2, lv + 2);
+          for (final dy in [-spread, spread]) {
+            final target = Offset(
+              x,
+              (n.dy + dy).clamp(r.top + 4, math.max(r.top + 4, r.bottom - 4)),
+            );
+            canvas.drawLine(n, target, paint);
+            canvas.drawCircle(target, 5, paint);
+            next.add(target);
+          }
+        }
+        nodes = next;
+      }
+      canvas.drawCircle(Offset(r.left + 40, r.center.dy), 6, strong);
+      label('確率樹形図', Offset(r.left + 6, r.top + 4), size: 12);
+    case PaperTemplate.solidGrid:
+      // Isometric dot grid for drawing solids.
+      paint.style = PaintingStyle.fill;
+      final step = s * 0.9;
+      var row = 0;
+      for (var y = r.top + step; y < r.bottom; y += step * 0.866) {
+        final off = row.isOdd ? step / 2 : 0.0;
+        for (var x = r.left + step + off; x < r.right; x += step) {
+          canvas.drawCircle(Offset(x, y), 1.6, paint);
+        }
+        row++;
+      }
+    case PaperTemplate.essaySheet:
+      headerBand('題名　　　　　　　　　名前', height: 52);
+      final cell = s * 0.95;
+      for (var y = r.top + 52 + cell; y <= r.bottom; y += cell) {
+        hLine(y);
+      }
+      for (var x = r.left + cell; x <= r.right; x += cell) {
+        vLine(x, r.top + 52);
+      }
+      label('序論・本論・結論', Offset(r.left + 6, r.bottom - 20), size: 11);
+    case PaperTemplate.kanbunSheet:
+      // Vertical columns with room for kaeriten on the left of each.
+      for (var x = r.right - s * 1.7; x > r.left; x -= s * 1.7) {
+        vLine(x);
+        paint.color = faint;
+        vLine(x - s * 0.45);
+        paint.color = lineColor;
+      }
+      label('漢文（返り点は左の欄へ）', Offset(r.left + 6, r.top + 4), size: 12);
+    case PaperTemplate.compositionStructure:
+      final parts = ['序論', '本論①', '本論②', '結論'];
+      final bh = r.height / parts.length;
+      for (var i = 0; i < parts.length; i++) {
+        final y = r.top + bh * i;
+        hLine(y, null, null, strong);
+        label(parts[i], Offset(r.left + 8, y + 6), size: 13);
+        paint.color = faint;
+        for (var ly = y + s * 1.8; ly < y + bh; ly += s) {
+          hLine(ly, r.left + 70);
+        }
+        paint.color = lineColor;
+      }
+    case PaperTemplate.bookReport:
+      headerBand('本の題名　　　　　　　　　作者', height: 52);
+      final mid = r.top + r.height * 0.55;
+      hLine(mid, null, null, strong);
+      label('あらすじ', Offset(r.left + 8, r.top + 58), size: 12);
+      label('感想・考えたこと', Offset(r.left + 8, mid + 6), size: 12);
+      paint.color = faint;
+      for (var y = r.top + 52 + s * 1.9; y < mid; y += s) {
+        hLine(y);
+      }
+      for (var y = mid + s * 1.9; y < r.bottom; y += s) {
+        hLine(y);
+      }
+    case PaperTemplate.irregularVerbs:
+      table(
+        [0.25, 0.25, 0.25, 0.25],
+        s * 1.6,
+        headers: ['原形', '過去形', '過去分詞', '意味'],
+      );
+    case PaperTemplate.englishComposition:
+      final mid = r.center.dx;
+      vLine(mid, null, null, strong);
+      label('自分の英文', Offset(r.left + 8, r.top + 4), size: 12);
+      label('添削・直し', Offset(mid + 8, r.top + 4), size: 12);
+      paint.color = faint;
+      for (var y = r.top + s * 1.8; y < r.bottom; y += s) {
+        hLine(y);
+      }
+    case PaperTemplate.englishReading:
+      table([0.58, 0.42], s * 2.4, headers: ['英文', '訳・メモ']);
+    case PaperTemplate.dictationSheet:
+      headerBand('ディクテーション　　日付', height: 48);
+      final unit = s / 2;
+      var y = r.top + 48 + s;
+      var n = 1;
+      while (y + unit * 3 < r.bottom) {
+        label('($n)', Offset(r.left + 6, y), size: 12);
+        n++;
+        for (var i = 0; i < 4; i++) {
+          paint.color = i == 1 || i == 2 ? lineColor : faint;
+          hLine(y + unit * i, r.left + 44);
+        }
+        y += unit * 6;
+      }
+    case PaperTemplate.experimentReport:
+      final sections = ['目的', '仮説', '方法', '結果', '考察', '結論'];
+      final bh = r.height / sections.length;
+      for (var i = 0; i < sections.length; i++) {
+        final y = r.top + bh * i;
+        hLine(y, null, null, strong);
+        label(sections[i], Offset(r.left + 8, y + 6), size: 13);
+        paint.color = faint;
+        for (var ly = y + s * 1.8; ly < y + bh; ly += s) {
+          hLine(ly, r.left + 64);
+        }
+        paint.color = lineColor;
+      }
+    case PaperTemplate.microscopeSheet:
+      headerBand('観察対象　　　　　倍率　　　　日付', height: 48);
+      final cy = r.top + 48 + (r.height - 48) * 0.36;
+      canvas.drawCircle(
+        Offset(r.center.dx, cy),
+        math.min(r.width, r.height) * 0.3,
+        strong,
+      );
+      label('視野スケッチ', Offset(r.left + 8, r.top + 54), size: 12);
+      final splitY = r.top + 48 + (r.height - 48) * 0.72;
+      hLine(splitY, null, null, strong);
+      label('気づいたこと', Offset(r.left + 8, splitY + 6), size: 12);
+      paint.color = faint;
+      for (var y = splitY + s * 1.8; y < r.bottom; y += s) {
+        hLine(y);
+      }
+    case PaperTemplate.circuitGrid:
+      paint.color = faint;
+      gridLines(s);
+      paint.color = lineColor;
+      // Component symbol guide along the bottom.
+      final gy = r.bottom - 34;
+      hLine(gy - 18, null, null, strong);
+      label('電池　抵抗　豆電球　スイッチ　電流計　電圧計', Offset(r.left + 8, gy), size: 12);
+    case PaperTemplate.prefectureMap:
+      _paintJapanMap(canvas, r, paint, label);
+      // Prefecture-ish division guides over the islands.
+      paint.color = faint;
+      for (var i = 1; i < 8; i++) {
+        vLine(r.left + r.width * i / 8, r.top + r.height * 0.2, r.bottom);
+        hLine(r.top + r.height * i / 8, r.left + r.width * 0.2, r.right);
+      }
+      label('都道府県白地図（練習用・簡略図）', Offset(r.left + 6, r.bottom - 22), size: 12);
+    case PaperTemplate.regionMap:
+      _paintJapanMap(canvas, r, paint, label);
+      final regions = ['北海道', '東北', '関東', '中部', '近畿', '中国', '四国', '九州'];
+      for (var i = 0; i < regions.length; i++) {
+        final y = r.top + 30 + i * s * 1.3;
+        if (y > r.bottom - 10) break;
+        canvas.drawRect(Rect.fromLTWH(r.left + 8, y - 12, 14, 14), paint);
+        label(regions[i], Offset(r.left + 28, y - 12), size: 12);
+      }
+      label('地域別白地図（練習用・簡略図）', Offset(r.left + 6, r.bottom - 22), size: 12);
+    case PaperTemplate.historyPersonCompare:
+      table([0.2, 0.4, 0.4], s * 2.2, headers: ['項目', '人物A', '人物B']);
+    case PaperTemplate.materialReading:
+      final topH = r.height * 0.45;
+      hLine(r.top + topH, null, null, strong);
+      label('資料（貼る・写す）', Offset(r.left + 8, r.top + 6), size: 12);
+      label('読み取れること・考察', Offset(r.left + 8, r.top + topH + 6), size: 12);
+      paint.color = faint;
+      for (var y = r.top + topH + s * 1.9; y < r.bottom; y += s) {
+        hLine(y);
+      }
+    case PaperTemplate.rhythmSheet:
+      var y = r.top + s * 1.6;
+      while (y < r.bottom) {
+        hLine(y, null, null, strong);
+        for (var x = r.left + r.width / 4; x < r.right; x += r.width / 4) {
+          vLine(x, y - s * 1.2, y);
+        }
+        paint.color = faint;
+        for (var x = r.left + r.width / 16; x < r.right; x += r.width / 16) {
+          vLine(x, y - s * 0.6, y);
+        }
+        paint.color = lineColor;
+        y += s * 2.2;
+      }
+      label('リズム譜（拍子：　/　）', Offset(r.left + 6, r.top + 4), size: 12);
+    case PaperTemplate.pianoKeyboard:
+      // Two octaves of piano keys.
+      final keys = 14;
+      final kw = r.width / keys;
+      final kh = math.min(r.height * 0.55, 340.0);
+      final top = r.top + 60;
+      for (var i = 0; i < keys; i++) {
+        canvas.drawRect(Rect.fromLTWH(r.left + kw * i, top, kw, kh), paint);
+      }
+      final black = Paint()..color = const Color(0xFF333340);
+      const blackAfter = [0, 1, 3, 4, 5];
+      for (var oct = 0; oct < 2; oct++) {
+        for (final b in blackAfter) {
+          final i = oct * 7 + b;
+          canvas.drawRect(
+            Rect.fromLTWH(
+              r.left + kw * (i + 1) - kw * 0.3,
+              top,
+              kw * 0.6,
+              kh * 0.62,
+            ),
+            black,
+          );
+        }
+      }
+      const notes = ['ド', 'レ', 'ミ', 'ファ', 'ソ', 'ラ', 'シ'];
+      for (var i = 0; i < keys; i++) {
+        label(
+          notes[i % 7],
+          Offset(r.left + kw * i + kw / 2 - 8, top + kh + 8),
+          size: 12,
+        );
+      }
+      label('ピアノ鍵盤図', Offset(r.left + 6, r.top + 8), size: 13);
+      paint.color = faint;
+      for (var y = top + kh + s * 2.2; y < r.bottom; y += s) {
+        hLine(y);
+      }
+    case PaperTemplate.guitarFretboard:
+      final frets = 12;
+      final left = r.left + 44;
+      final fw = (r.width - 60) / frets;
+      final top = r.top + 70;
+      final stringGap = s * 0.85;
+      for (var str = 0; str < 6; str++) {
+        hLine(
+          top + stringGap * str,
+          left,
+          left + fw * frets,
+          str == 0 ? strong : paint,
+        );
+      }
+      for (var f = 0; f <= frets; f++) {
+        vLine(left + fw * f, top, top + stringGap * 5, f == 0 ? strong : paint);
+        if (f > 0)
+          label('$f', Offset(left + fw * f - fw / 2 - 4, top - 22), size: 11);
+      }
+      const strings = ['1弦E', '2弦B', '3弦G', '4弦D', '5弦A', '6弦E'];
+      for (var str = 0; str < 6; str++) {
+        label(
+          strings[str],
+          Offset(r.left + 2, top + stringGap * str - 7),
+          size: 11,
+        );
+      }
+      // Position markers.
+      paint.style = PaintingStyle.fill;
+      for (final f in [3, 5, 7, 9]) {
+        canvas.drawCircle(
+          Offset(left + fw * (f - 0.5), top + stringGap * 2.5),
+          5,
+          paint,
+        );
+      }
+      canvas.drawCircle(
+        Offset(left + fw * 11.5, top + stringGap * 1.5),
+        5,
+        paint,
+      );
+      canvas.drawCircle(
+        Offset(left + fw * 11.5, top + stringGap * 3.5),
+        5,
+        paint,
+      );
+      label('ギター指板図', Offset(r.left + 6, r.top + 8), size: 13);
+    case PaperTemplate.dessinSheet:
+      paint.color = faint;
+      canvas.drawRect(r.deflate(12), paint);
+      // Golden-ratio guides.
+      vLine(r.left + r.width * 0.382, r.top + 12, r.bottom - 12);
+      vLine(r.left + r.width * 0.618, r.top + 12, r.bottom - 12);
+      hLine(r.top + r.height * 0.382, r.left + 12, r.right - 12);
+      hLine(r.top + r.height * 0.618, r.left + 12, r.right - 12);
+      label('デッサン用紙', Offset(r.left + 16, r.top + 16), size: 12);
+    case PaperTemplate.croquisSheet:
+      paint.color = faint;
+      gridLines(s * 2.4);
+      label('クロッキー（制限時間：　分）', Offset(r.left + 6, r.top + 4), size: 12);
+    case PaperTemplate.storyboard:
+      final cols = 2;
+      final rows = 3;
+      final cw = r.width / cols;
+      final ch = r.height / rows;
+      for (var row = 0; row < rows; row++) {
+        for (var col = 0; col < cols; col++) {
+          final x = r.left + cw * col;
+          final y = r.top + ch * row;
+          canvas.drawRect(
+            Rect.fromLTWH(x + 10, y + 10, cw - 20, ch * 0.62),
+            strong,
+          );
+          label('カット${row * cols + col + 1}', Offset(x + 14, y + 14), size: 12);
+          paint.color = faint;
+          for (var ly = y + ch * 0.62 + s; ly < y + ch - 6; ly += s * 0.8) {
+            hLine(ly, x + 10, x + cw - 10);
+          }
+          paint.color = lineColor;
+        }
+      }
     case PaperTemplate.checklist:
       var y = r.top + s * 1.5;
       while (y < r.bottom) {
@@ -781,6 +1143,9 @@ class PagePainter extends CustomPainter {
     this.templateImage,
     this.highlightedStrokeIds = const {},
     this.visibleRect,
+    this.hiddenLayerKinds = const {},
+    this.dimLayerKinds = const {},
+    this.compareStrokes = const [],
   });
 
   final NotePage page;
@@ -807,6 +1172,29 @@ class PagePainter extends CustomPainter {
   /// a huge canvas stays fast. Null paints everything.
   final Rect? visibleRect;
 
+  /// Display-mode layer filtering (テスト/解説/間違い直し): kinds hidden
+  /// or dimmed regardless of the layer's own visibility. Data untouched.
+  final Set<String> hiddenLayerKinds;
+  final Set<String> dimLayerKinds;
+
+  /// Archived answer-attempt strokes drawn faintly for comparison.
+  final List<Stroke> compareStrokes;
+
+  bool _layerShown(String layerId) {
+    final layer = page.layerById(layerId);
+    if (layer == null) return true;
+    if (!layer.visible) return false;
+    if (hiddenLayerKinds.contains(layer.kind)) return false;
+    return true;
+  }
+
+  double _layerAlpha(String layerId) {
+    final layer = page.layerById(layerId);
+    var a = layer?.opacity ?? 1;
+    if (layer != null && dimLayerKinds.contains(layer.kind)) a *= 0.25;
+    return a;
+  }
+
   bool _visible(Rect r) =>
       visibleRect == null || r.overlaps(visibleRect!.inflate(80));
 
@@ -825,6 +1213,19 @@ class PagePainter extends CustomPainter {
     var diff = (c.hue - h.hue).abs() % 360;
     if (diff > 180) diff = 360 - diff;
     return diff < 28;
+  }
+
+  void _paintWithAlpha(Canvas canvas, Stroke s, double alpha) {
+    if (alpha >= 0.999) {
+      paintStroke(canvas, s);
+      return;
+    }
+    canvas.saveLayer(
+      null,
+      Paint()..color = Color.fromRGBO(0, 0, 0, alpha.clamp(0.0, 1.0)),
+    );
+    paintStroke(canvas, s);
+    canvas.restore();
   }
 
   @override
@@ -886,6 +1287,10 @@ class PagePainter extends CustomPainter {
         );
       }
       if (pdfImage != null) {
+        canvas.save();
+        canvas.translate(pdfRect.center.dx, pdfRect.center.dy);
+        canvas.rotate(page.pdfRotation);
+        canvas.translate(-pdfRect.center.dx, -pdfRect.center.dy);
         canvas.drawImageRect(
           pdfImage!,
           Rect.fromLTWH(
@@ -895,8 +1300,18 @@ class PagePainter extends CustomPainter {
             pdfImage!.height.toDouble(),
           ),
           pdfRect,
-          Paint()..filterQuality = FilterQuality.medium,
+          Paint()
+            ..filterQuality = FilterQuality.medium
+            ..colorFilter = imageColorFilter(
+              brightness: page.pdfBrightness,
+              contrast: page.pdfContrast,
+              grayscale: page.pdfGrayscale,
+              invert: page.pdfInvert,
+              transparentBg: page.pdfTransparent,
+              tintValue: page.pdfTintValue,
+            ),
         );
+        canvas.restore();
       } else {
         canvas.drawRect(pdfRect, Paint()..color = const Color(0xFFF2F2F5));
       }
@@ -931,6 +1346,8 @@ class PagePainter extends CustomPainter {
           full,
           Paint()..filterQuality = FilterQuality.medium,
         );
+      } else if (page.customDesign != null) {
+        paintCustomDesign(canvas, full, page.customDesign!);
       } else {
         paintPaper(
           canvas,
@@ -945,12 +1362,54 @@ class PagePainter extends CustomPainter {
       }
     }
 
+    // Partial templates sit on the background; ink goes on top.
+    for (final t in page.partialTemplates) {
+      final rect = Rect.fromLTWH(t.x, t.y, t.width, t.height);
+      if (!_visible(rect)) continue;
+      canvas.save();
+      canvas.clipRect(rect);
+      canvas.drawRect(rect, Paint()..color = Color(t.paperColorValue));
+      if (t.customDesign != null) {
+        paintCustomDesign(canvas, rect, t.customDesign!);
+      } else {
+        paintPaper(
+          canvas,
+          rect,
+          t.paper,
+          Color(t.lineColorValue),
+          t.spacing,
+          manuscript: t.paper == PaperTemplate.manuscript
+              ? ManuscriptSettings()
+              : null,
+        );
+      }
+      canvas.restore();
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = Color(t.lineColorValue).withValues(alpha: 0.8)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.4,
+      );
+    }
+    // Expansion zones (部分無限キャンバス) get a subtle outline.
+    for (final z in page.expansionZones) {
+      canvas.drawRect(
+        Rect.fromLTWH(z.x, z.y, z.width, z.height),
+        Paint()
+          ..color = const Color(0xFF7B61C9).withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
+    }
+
     if (page.isManuscript && page.manuscriptText.isNotEmpty) {
       paintManuscriptText(canvas, size, page);
     }
 
     // Highlighters under other ink.
     for (final s in page.strokes) {
+      if (!_layerShown(page.layerIdForStroke(s))) continue;
       if (s.pen == PenType.highlighter &&
           _visible(
             Rect.fromLTRB(
@@ -960,11 +1419,12 @@ class PagePainter extends CustomPainter {
               s.bounds.bottom,
             ),
           )) {
-        paintStroke(canvas, s);
+        _paintWithAlpha(canvas, s, _layerAlpha(page.layerIdForStroke(s)));
       }
     }
     for (final s in page.strokes) {
       if (s.pen == PenType.highlighter) continue;
+      if (!_layerShown(page.layerIdForStroke(s))) continue;
       if (!_visible(
         Rect.fromLTRB(
           s.bounds.left,
@@ -979,7 +1439,7 @@ class PagePainter extends CustomPainter {
           !revealedIds.contains(s.id)) {
         continue; // hidden by the red sheet
       }
-      paintStroke(canvas, s);
+      _paintWithAlpha(canvas, s, _layerAlpha(page.layerIdForStroke(s)));
       if (highlightedStrokeIds.contains(s.id)) {
         final b = s.bounds;
         canvas.drawRect(
@@ -1001,9 +1461,13 @@ class PagePainter extends CustomPainter {
         );
       }
     }
+    for (final s in compareStrokes) {
+      _paintWithAlpha(canvas, s, 0.35);
+    }
     if (liveStroke != null) paintStroke(canvas, liveStroke!);
 
     for (final t in page.texts) {
+      if (!_layerShown(page.layerIdForText(t))) continue;
       if (!_visible(Rect.fromLTWH(t.x, t.y, 400, 200))) continue;
       if (redSheet &&
           isHiddenColor(t.colorValue, hideColorValue) &&
@@ -1011,8 +1475,14 @@ class PagePainter extends CustomPainter {
         continue;
       }
       final available = (size.width - t.x).clamp(40, double.infinity);
+      final alpha = _layerAlpha(page.layerIdForText(t));
       final tp = TextPainter(
-        text: TextSpan(text: displayText(t), style: textItemStyle(t)),
+        text: TextSpan(
+          text: displayText(t),
+          style: textItemStyle(
+            t,
+          ).copyWith(color: textItemStyle(t).color?.withValues(alpha: alpha)),
+        ),
         textDirection: TextDirection.ltr,
         textAlign: textItemAlign(t),
       )..layout(maxWidth: textBoxWidth(t, available.toDouble()));
@@ -1022,6 +1492,7 @@ class PagePainter extends CustomPainter {
     // Marker masks: covered in sheet mode until tapped, translucent
     // otherwise so they can be found and edited.
     for (final m in page.masks) {
+      if (!_layerShown(page.layerIdForMask(m))) continue;
       final rect = Rect.fromLTWH(m.x, m.y, m.width, m.height);
       if (!_visible(rect)) continue;
       if (redSheet && !revealedIds.contains(m.id)) {
@@ -1183,4 +1654,180 @@ void _paintGlyph(
     canvas,
     Offset(x + (cell - tp.width) / 2, y + (cell - tp.height) / 2),
   );
+}
+
+/// Paint a user-designed paper (カスタム用紙メーカー) inside [rect]:
+/// base pattern + optional overlay pattern, heading, table and fields.
+void paintCustomDesign(Canvas canvas, Rect rect, CustomPaperDesign design) {
+  canvas.drawRect(rect, Paint()..color = Color(design.paperColorValue));
+  void pattern(String kind, double spacing, Color color) {
+    if (kind == 'none' || spacing <= 0) return;
+    final paint = Paint()
+      ..color = color
+      ..strokeWidth = design.lineWidth
+      ..isAntiAlias = true;
+    canvas.save();
+    canvas.clipRect(rect);
+    switch (kind) {
+      case 'lined':
+        for (var y = rect.top + spacing; y < rect.bottom; y += spacing) {
+          canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), paint);
+        }
+      case 'vertical':
+        for (var x = rect.right - spacing; x > rect.left; x -= spacing) {
+          canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), paint);
+        }
+      case 'grid':
+        for (var y = rect.top + spacing; y < rect.bottom; y += spacing) {
+          canvas.drawLine(Offset(rect.left, y), Offset(rect.right, y), paint);
+        }
+        for (var x = rect.left + spacing; x < rect.right; x += spacing) {
+          canvas.drawLine(Offset(x, rect.top), Offset(x, rect.bottom), paint);
+        }
+      case 'dots':
+        paint.style = PaintingStyle.fill;
+        for (var y = rect.top + spacing; y < rect.bottom; y += spacing) {
+          for (var x = rect.left + spacing; x < rect.right; x += spacing) {
+            canvas.drawCircle(Offset(x, y), 1.5, paint);
+          }
+        }
+    }
+    canvas.restore();
+  }
+
+  pattern(design.pattern, design.spacing, Color(design.lineColorValue));
+  pattern(
+    design.overlayPattern,
+    design.overlaySpacing,
+    Color(design.overlayColorValue),
+  );
+  final border = Paint()
+    ..color = Color(design.lineColorValue)
+    ..strokeWidth = design.lineWidth * 1.6
+    ..style = PaintingStyle.stroke;
+  if (design.tableRows > 0 && design.tableCols > 0) {
+    final top = rect.top + (design.heading.isEmpty ? 16 : 64);
+    final rh = (rect.bottom - top - 16) / design.tableRows;
+    final cw = (rect.width - 32) / design.tableCols;
+    for (var rIdx = 0; rIdx <= design.tableRows; rIdx++) {
+      canvas.drawLine(
+        Offset(rect.left + 16, top + rh * rIdx),
+        Offset(rect.right - 16, top + rh * rIdx),
+        border,
+      );
+    }
+    for (var cIdx = 0; cIdx <= design.tableCols; cIdx++) {
+      canvas.drawLine(
+        Offset(rect.left + 16 + cw * cIdx, top),
+        Offset(rect.left + 16 + cw * cIdx, top + rh * design.tableRows),
+        border,
+      );
+    }
+  }
+  void text(String t, Offset at, double size) {
+    if (t.isEmpty) return;
+    final tp = TextPainter(
+      text: TextSpan(
+        text: t,
+        style: TextStyle(
+          fontSize: size,
+          color: Color(design.lineColorValue).withValues(alpha: 0.95),
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout(maxWidth: rect.width - 24);
+    tp.paint(canvas, at);
+  }
+
+  text(design.heading, Offset(rect.left + 16, rect.top + 12), 20);
+  for (final f in design.fields) {
+    final fr = Rect.fromLTWH(
+      rect.left + rect.width * f.x,
+      rect.top + rect.height * f.y,
+      rect.width * f.width,
+      rect.height * f.height,
+    );
+    canvas.drawRect(fr, border);
+    text(f.label, fr.topLeft + const Offset(6, 4), 13);
+  }
+}
+
+/// Color matrix for image/PDF adjustments.
+ColorFilter? imageColorFilter({
+  double brightness = 0,
+  double contrast = 1,
+  bool grayscale = false,
+  bool invert = false,
+  bool transparentBg = false,
+  int? tintValue,
+}) {
+  if (brightness == 0 &&
+      contrast == 1 &&
+      !grayscale &&
+      !invert &&
+      !transparentBg &&
+      tintValue == null) {
+    return null;
+  }
+  final t = (1 - contrast) * 128 + brightness * 255;
+  var m = <double>[
+    contrast, 0, 0, 0, t, //
+    0, contrast, 0, 0, t, //
+    0, 0, contrast, 0, t, //
+    0, 0, 0, 1, 0,
+  ];
+  List<double> mul(List<double> a, List<double> c) {
+    final out = List<double>.filled(20, 0);
+    for (var r = 0; r < 4; r++) {
+      for (var col = 0; col < 4; col++) {
+        var v = 0.0;
+        for (var k = 0; k < 4; k++) {
+          v += a[r * 5 + k] * c[k * 5 + col];
+        }
+        out[r * 5 + col] = v;
+      }
+      var v = a[r * 5 + 4];
+      for (var k = 0; k < 4; k++) {
+        v += a[r * 5 + k] * c[k * 5 + 4];
+      }
+      out[r * 5 + 4] = v;
+    }
+    return out;
+  }
+
+  if (grayscale) {
+    m = mul(m, const [
+      0.2126, 0.7152, 0.0722, 0, 0, //
+      0.2126, 0.7152, 0.0722, 0, 0, //
+      0.2126, 0.7152, 0.0722, 0, 0, //
+      0, 0, 0, 1, 0,
+    ]);
+  }
+  if (invert) {
+    m = mul(m, const [
+      -1, 0, 0, 0, 255, //
+      0, -1, 0, 0, 255, //
+      0, 0, -1, 0, 255, //
+      0, 0, 0, 1, 0,
+    ]);
+  }
+  if (tintValue != null) {
+    final c = Color(tintValue);
+    m = mul(m, [
+      c.r, 0, 0, 0, 0, //
+      0, c.g, 0, 0, 0, //
+      0, 0, c.b, 0, 0, //
+      0, 0, 0, 1, 0,
+    ]);
+  }
+  if (transparentBg) {
+    m = mul(m, const [
+      1, 0, 0, 0, 0, //
+      0, 1, 0, 0, 0, //
+      0, 0, 1, 0, 0, //
+      -0.9, -0.9, -0.9, 0, 690,
+    ]);
+  }
+  return ColorFilter.matrix(m);
 }

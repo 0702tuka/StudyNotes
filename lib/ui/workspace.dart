@@ -12,6 +12,7 @@ import 'chatgpt_screen.dart';
 import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'flashcards_screen.dart';
+import 'problem_screen.dart';
 import 'home_screen.dart';
 import 'recording_screen.dart';
 import 'settings_screen.dart';
@@ -36,6 +37,7 @@ enum TabKind {
   alarm('アラーム', Icons.alarm_outlined),
   recording('録音', Icons.mic_outlined),
   analytics('分析', Icons.insights_outlined),
+  problems('問題・復習', Icons.quiz_outlined),
   chatgpt('ChatGPT', Icons.chat_bubble_outline),
   settings('設定', Icons.settings_outlined);
 
@@ -646,6 +648,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               TabKind.recording,
               TabKind.calendar,
               TabKind.analytics,
+              TabKind.problems,
               TabKind.chatgpt,
               TabKind.tools,
               TabKind.settings,
@@ -665,6 +668,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         return const RecordingScreen();
       case TabKind.analytics:
         return const AnalyticsScreen();
+      case TabKind.problems:
+        return const ProblemScreen();
       case TabKind.chatgpt:
         return const ChatGptScreen();
       case TabKind.settings:

@@ -185,6 +185,23 @@ class PdfService {
               ),
               if (page.isManuscript && page.manuscriptText.isNotEmpty)
                 ..._manuscriptGlyphWidgets(page),
+              for (final o in page.objects)
+                pw.Positioned(
+                  left: o.x,
+                  top: o.y,
+                  child: pw.Container(
+                    width: o.width,
+                    padding: const pw.EdgeInsets.all(6),
+                    decoration: pw.BoxDecoration(
+                      border: pw.Border.all(),
+                      color: PdfColor.fromInt(0xFFFFF8E1),
+                    ),
+                    child: pw.Text(
+                      dynamicObjectPlainText(o),
+                      style: const pw.TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
               for (final t in page.texts)
                 pw.Positioned(
                   left: t.x,
@@ -320,4 +337,34 @@ class PdfService {
       ShareParams(files: [XFile(file.path)], subject: title),
     );
   }
+}
+
+/// Plain-text rendering of a dynamic object for PDF export.
+String dynamicObjectPlainText(DynamicObject o) {
+  final d = o.data;
+  final lines = <String>[o.title];
+  switch (o.kind) {
+    case 'table':
+      final rows = (d['rows'] as List?) ?? [];
+      for (final r in rows) {
+        lines.add((r as List).join(' | '));
+      }
+    case 'checklist':
+      final items = (d['items'] as List?) ?? [];
+      final done = ((d['done'] as List?) ?? []).map((e) => e == true).toList();
+      for (var i = 0; i < items.length; i++) {
+        lines.add('${i < done.length && done[i] ? '☑' : '☐'} ${items[i]}');
+      }
+    case 'problem':
+      lines.add('${d['question'] ?? ''}');
+      if (d['showAnswer'] == true) lines.add('答え: ${d['answer'] ?? ''}');
+      if (d['showHint'] == true) lines.add('ヒント: ${d['hint'] ?? ''}');
+      if (d['showExplanation'] == true) {
+        lines.add('解説: ${d['explanation'] ?? ''}');
+      }
+    default:
+      final body = (d['body'] ?? d['text'] ?? d['url'] ?? '').toString();
+      if (body.isNotEmpty) lines.add(body);
+  }
+  return lines.join('\n');
 }

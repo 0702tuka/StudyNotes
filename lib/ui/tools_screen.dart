@@ -159,6 +159,13 @@ const toolCatalog = <String, List<ToolEntry>>{
     ),
   ],
   '問題演習': [
+    ToolEntry(
+      'problems',
+      '問題・復習',
+      '問題オブジェクト・解き直し・自動採点',
+      Icons.quiz_outlined,
+      tabIndex: 7,
+    ),
     ToolEntry('math-drill', '数学の類題生成', '単元・難易度を指定して演習', Icons.quiz_outlined),
     ToolEntry(
       'calendar',

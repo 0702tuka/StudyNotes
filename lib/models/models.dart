@@ -25,6 +25,10 @@ enum PaperTemplate {
   dots('ドット', '共通'),
   cornell('コーネル式', '共通'),
   splitLR('左右分割', '共通'),
+  splitTB('上下分割', '共通'),
+  comparisonTable('比較表', '共通'),
+  qaSheet('一問一答', '共通'),
+  problemAnswerExplain('問題・解答・解説', '共通'),
   // 数学
   coordinate('座標平面', '数学'),
   numberLine('数直線', '数学'),
@@ -33,41 +37,67 @@ enum PaperTemplate {
   geometryGrid('幾何学用方眼', '数学'),
   triangleGrid('三角方眼', '数学'),
   polar('極座標', '数学'),
+  logGrid('対数方眼', '数学'),
+  semiLogGrid('半対数方眼', '数学'),
+  proofSheet('証明問題用紙', '数学'),
+  probabilityTree('確率樹形図用紙', '数学'),
+  solidGrid('立体図形用方眼', '数学'),
   // 国語
   manuscript('原稿用紙', '国語'),
   kanjiPractice('漢字練習帳', '国語'),
   verticalWriting('縦書き用紙', '国語'),
   composition('作文用紙', '国語'),
   classicalTranslation('古文・現代語訳用紙', '国語'),
+  essaySheet('小論文用紙', '国語'),
+  kanbunSheet('漢文用紙', '国語'),
+  compositionStructure('文章構成用紙', '国語'),
+  bookReport('読書感想文用紙', '国語'),
   // 英語
   english('4線罫線', '英語'),
   flashcard('単語帳', '英語'),
   englishTranslation('英文・和訳用紙', '英語'),
   englishGrammar('英文法ノート', '英語'),
+  irregularVerbs('不規則動詞一覧', '英語'),
+  englishComposition('英作文添削用紙', '英語'),
+  englishReading('長文読解用紙', '英語'),
+  dictationSheet('ディクテーション用紙', '英語'),
   // 理科
   experiment('実験記録', '理科'),
   observation('観察記録', '理科'),
   graphPaper('グラフ用紙', '理科'),
   chemistry('化学反応式記入用紙', '理科'),
+  experimentReport('実験レポート用紙', '理科'),
+  microscopeSheet('顕微鏡観察用紙', '理科'),
+  circuitGrid('電気回路方眼', '理科'),
   // 地理
   worldMap('世界白地図', '地理'),
   japanMap('日本白地図', '地理'),
   climograph('雨温図', '地理'),
   statistics('統計記入用紙', '地理'),
+  prefectureMap('都道府県白地図', '地理'),
+  regionMap('地域別白地図', '地理'),
   // 歴史
   timeline('年表', '歴史'),
   compareTimeline('比較年表', '歴史'),
   historyOrganize('出来事整理用紙', '歴史'),
+  historyPersonCompare('歴史人物比較用紙', '歴史'),
+  materialReading('資料読み取り用紙', '歴史'),
   // 音楽
   staff('五線譜', '音楽'),
   grandStaff('大譜表', '音楽'),
   tabStaff('TAB譜', '音楽'),
   chordSheet('コード記入用紙', '音楽'),
+  rhythmSheet('リズム譜', '音楽'),
+  pianoKeyboard('ピアノ鍵盤図', '音楽'),
+  guitarFretboard('ギター指板図', '音楽'),
   // 美術・技術
   sketch('スケッチ用紙', '美術・技術'),
   drafting('製図用紙', '美術・技術'),
   perspective('透視図法ガイド', '美術・技術'),
   isometric('アイソメトリック方眼', '美術・技術'),
+  dessinSheet('デッサン用紙', '美術・技術'),
+  croquisSheet('クロッキー用紙', '美術・技術'),
+  storyboard('絵コンテ', '美術・技術'),
   // 学習管理
   timetable('時間割', '学習管理'),
   planner('学習計画表', '学習管理'),
@@ -191,6 +221,9 @@ class Stroke {
     this.shape = false,
     this.recordingId,
     this.recordingOffsetMs,
+    this.layerId,
+    this.locked = false,
+    this.groupId,
   }) : id = id ?? newId();
 
   final String id;
@@ -208,6 +241,12 @@ class Stroke {
   /// stroke was drawn, and elapsed ms at stroke start.
   final String? recordingId;
   final int? recordingOffsetMs;
+
+  /// Layer this stroke belongs to (null = default by kind, see
+  /// NotePage.layerIdForStroke). Locked strokes survive erasing.
+  String? layerId;
+  bool locked;
+  String? groupId;
 
   ({double left, double top, double right, double bottom}) get bounds {
     var l = double.infinity, t = double.infinity;
@@ -261,6 +300,9 @@ class Stroke {
     if (shape) 'shape': true,
     if (recordingId != null) 'recId': recordingId,
     if (recordingOffsetMs != null) 'recMs': recordingOffsetMs,
+    if (layerId != null) 'layer': layerId,
+    if (locked) 'locked': true,
+    if (groupId != null) 'group': groupId,
     'points': points.map((p) => p.toJson()).toList(),
   };
 
@@ -272,6 +314,9 @@ class Stroke {
     shape: j['shape'] as bool? ?? false,
     recordingId: j['recId'] as String?,
     recordingOffsetMs: (j['recMs'] as num?)?.toInt(),
+    layerId: j['layer'] as String?,
+    locked: j['locked'] as bool? ?? false,
+    groupId: j['group'] as String?,
     points: (j['points'] as List)
         .map((e) => InkPoint.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -294,6 +339,9 @@ class TextItem {
     this.align = 'left',
     this.bullet = 'none',
     this.math = false,
+    this.layerId,
+    this.locked = false,
+    this.groupId,
   }) : id = id ?? newId();
   final String id;
   double x, y;
@@ -320,6 +368,9 @@ class TextItem {
 
   /// Render as a simple TeX-like math expression.
   bool math;
+  String? layerId;
+  bool locked;
+  String? groupId;
 
   TextItem copy() => TextItem(
     id: id,
@@ -336,6 +387,9 @@ class TextItem {
     align: align,
     bullet: bullet,
     math: math,
+    layerId: layerId,
+    locked: locked,
+    groupId: groupId,
   );
 
   Map<String, dynamic> toJson() => {
@@ -353,6 +407,9 @@ class TextItem {
     if (align != 'left') 'align': align,
     if (bullet != 'none') 'bullet': bullet,
     if (math) 'math': true,
+    if (layerId != null) 'layer': layerId,
+    if (locked) 'locked': true,
+    if (groupId != null) 'group': groupId,
   };
   factory TextItem.fromJson(Map<String, dynamic> j) => TextItem(
     id: j['id'] as String?,
@@ -369,6 +426,9 @@ class TextItem {
     align: j['align'] as String? ?? 'left',
     bullet: j['bullet'] as String? ?? 'none',
     math: j['math'] as bool? ?? false,
+    layerId: j['layer'] as String?,
+    locked: j['locked'] as bool? ?? false,
+    groupId: j['group'] as String?,
   );
 }
 
@@ -386,6 +446,15 @@ class ImageItem {
     this.cropTop = 0,
     this.cropRight = 0,
     this.cropBottom = 0,
+    this.brightness = 0,
+    this.contrast = 1,
+    this.grayscale = false,
+    this.invert = false,
+    this.transparentBg = false,
+    this.tintValue,
+    this.layerId,
+    this.locked = false,
+    this.groupId,
   }) : id = id ?? newId();
   final String id;
   final String path;
@@ -393,6 +462,12 @@ class ImageItem {
 
   /// Crop fractions (0..0.9) trimmed from each edge of the source image.
   double cropLeft, cropTop, cropRight, cropBottom;
+  double brightness, contrast;
+  bool grayscale, invert, transparentBg;
+  int? tintValue;
+  String? layerId;
+  bool locked;
+  String? groupId;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -407,6 +482,15 @@ class ImageItem {
     if (cropTop != 0) 'cT': cropTop,
     if (cropRight != 0) 'cR': cropRight,
     if (cropBottom != 0) 'cB': cropBottom,
+    if (brightness != 0) 'bright': brightness,
+    if (contrast != 1) 'contrast': contrast,
+    if (grayscale) 'gray': true,
+    if (invert) 'invert': true,
+    if (transparentBg) 'transBg': true,
+    if (tintValue != null) 'tint': tintValue,
+    if (layerId != null) 'layer': layerId,
+    if (locked) 'locked': true,
+    if (groupId != null) 'group': groupId,
   };
   factory ImageItem.fromJson(Map<String, dynamic> j) => ImageItem(
     id: j['id'] as String?,
@@ -421,6 +505,15 @@ class ImageItem {
     cropTop: (j['cT'] as num?)?.toDouble() ?? 0,
     cropRight: (j['cR'] as num?)?.toDouble() ?? 0,
     cropBottom: (j['cB'] as num?)?.toDouble() ?? 0,
+    brightness: (j['bright'] as num?)?.toDouble() ?? 0,
+    contrast: (j['contrast'] as num?)?.toDouble() ?? 1,
+    grayscale: j['gray'] as bool? ?? false,
+    invert: j['invert'] as bool? ?? false,
+    transparentBg: j['transBg'] as bool? ?? false,
+    tintValue: (j['tint'] as num?)?.toInt(),
+    layerId: j['layer'] as String?,
+    locked: j['locked'] as bool? ?? false,
+    groupId: j['group'] as String?,
   );
 }
 
@@ -434,10 +527,16 @@ class MaskRect {
     required this.width,
     required this.height,
     this.colorValue = 0xFFF2C94C,
+    this.layerId,
+    this.locked = false,
+    this.groupId,
   }) : id = id ?? newId();
   final String id;
   double x, y, width, height;
   int colorValue;
+  String? layerId;
+  bool locked;
+  String? groupId;
   Map<String, dynamic> toJson() => {
     'id': id,
     'x': x,
@@ -445,6 +544,9 @@ class MaskRect {
     'w': width,
     'h': height,
     'color': colorValue,
+    if (layerId != null) 'layer': layerId,
+    if (locked) 'locked': true,
+    if (groupId != null) 'group': groupId,
   };
   factory MaskRect.fromJson(Map<String, dynamic> j) => MaskRect(
     id: j['id'] as String?,
@@ -453,6 +555,9 @@ class MaskRect {
     width: (j['w'] as num?)?.toDouble() ?? 100,
     height: (j['h'] as num?)?.toDouble() ?? 40,
     colorValue: (j['color'] as num?)?.toInt() ?? 0xFFF2C94C,
+    layerId: j['layer'] as String?,
+    locked: j['locked'] as bool? ?? false,
+    groupId: j['group'] as String?,
   );
 }
 
@@ -533,6 +638,7 @@ class PaperSettings {
     this.templateImagePath,
     this.templatePdfPath,
     this.manuscript,
+    this.customDesign,
   });
 
   PaperTemplate paper;
@@ -553,6 +659,7 @@ class PaperSettings {
   /// Manuscript-paper configuration (cells per line / total / mode),
   /// carried so copy/paste, defaults and new pages inherit it.
   ManuscriptSettings? manuscript;
+  CustomPaperDesign? customDesign;
 
   factory PaperSettings.fromPage(NotePage p) => PaperSettings(
     paper: p.isPdf ? p.marginPaper : p.paper,
@@ -566,6 +673,7 @@ class PaperSettings {
     templateImagePath: p.templateImagePath,
     templatePdfPath: p.templatePdfPath,
     manuscript: p.manuscriptSettings?.copy(),
+    customDesign: p.customDesign?.copy(),
   );
 
   PaperSettings copy() => PaperSettings.fromJson(toJson());
@@ -586,6 +694,7 @@ class PaperSettings {
       return;
     }
     page.paper = paper;
+    page.customDesign = customDesign?.copy();
     page.templateImagePath = templateImagePath;
     page.templatePdfPath = templatePdfPath;
     if (paper == PaperTemplate.manuscript) {
@@ -607,6 +716,8 @@ class PaperSettings {
             shape: st.shape,
             recordingId: st.recordingId,
             recordingOffsetMs: st.recordingOffsetMs,
+            layerId: st.layerId,
+            locked: st.locked,
             points: [
               for (final pt in st.points)
                 InkPoint(
@@ -677,6 +788,7 @@ class PaperSettings {
         ? (manuscript?.copy() ?? ManuscriptSettings())
         : manuscript?.copy(),
     manuscriptGroupId: paper == PaperTemplate.manuscript ? newId() : null,
+    customDesign: customDesign?.copy(),
   );
 
   Map<String, dynamic> toJson() => {
@@ -691,6 +803,7 @@ class PaperSettings {
     if (templateImagePath != null) 'tplImg': templateImagePath,
     if (templatePdfPath != null) 'tplPdf': templatePdfPath,
     if (manuscript != null) 'ms': manuscript!.toJson(),
+    if (customDesign != null) 'design': customDesign!.toJson(),
   };
 
   factory PaperSettings.fromJson(Map<String, dynamic> j) => PaperSettings(
@@ -706,6 +819,11 @@ class PaperSettings {
     templatePdfPath: j['tplPdf'] as String?,
     manuscript: j['ms'] is Map
         ? ManuscriptSettings.fromJson(Map<String, dynamic>.from(j['ms'] as Map))
+        : null,
+    customDesign: j['design'] is Map
+        ? CustomPaperDesign.fromJson(
+            Map<String, dynamic>.from(j['design'] as Map),
+          )
         : null,
   );
 }
@@ -749,6 +867,300 @@ const spacingPresets = <(String, double)>[
   ('最大', 72),
 ];
 
+/// One layer on a page. Kinds: material/handwriting/answer/explanation/
+/// shape/image/highlighter/custom. Objects reference a layer by id;
+/// objects without an id fall back to a default layer by kind.
+class PageLayer {
+  PageLayer({
+    String? id,
+    required this.name,
+    this.kind = 'custom',
+    this.visible = true,
+    this.locked = false,
+    this.opacity = 1,
+  }) : id = id ?? newId();
+  final String id;
+  String name;
+  String kind;
+  bool visible;
+  bool locked;
+  double opacity;
+  PageLayer copy() => PageLayer(
+    id: id,
+    name: name,
+    kind: kind,
+    visible: visible,
+    locked: locked,
+    opacity: opacity,
+  );
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'kind': kind,
+    'visible': visible,
+    'locked': locked,
+    'opacity': opacity,
+  };
+  factory PageLayer.fromJson(Map<String, dynamic> j) => PageLayer(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'レイヤー',
+    kind: j['kind'] as String? ?? 'custom',
+    visible: j['visible'] as bool? ?? true,
+    locked: j['locked'] as bool? ?? false,
+    opacity: ((j['opacity'] as num?)?.toDouble() ?? 1).clamp(0.05, 1.0),
+  );
+
+  static List<PageLayer> defaults() => [
+    PageLayer(id: 'material', name: '教材', kind: 'material'),
+    PageLayer(id: 'handwriting', name: '手書き', kind: 'handwriting'),
+    PageLayer(id: 'answer', name: '解答', kind: 'answer'),
+    PageLayer(id: 'explanation', name: '解説', kind: 'explanation'),
+    PageLayer(id: 'shape', name: '図形', kind: 'shape'),
+    PageLayer(id: 'image', name: '画像', kind: 'image'),
+    PageLayer(id: 'highlighter', name: '蛍光ペン', kind: 'highlighter'),
+  ];
+}
+
+/// A paper template placed on part of a page (部分テンプレート).
+/// Handwriting on top works normally; [fixed] pins it to the background.
+class PartialTemplate {
+  PartialTemplate({
+    String? id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.paper = PaperTemplate.grid,
+    this.spacing = 32,
+    this.lineColorValue = 0xFFB9C8E8,
+    this.paperColorValue = 0xFFFFFFFF,
+    this.fixed = false,
+    this.customDesign,
+  }) : id = id ?? newId();
+  final String id;
+  double x, y, width, height;
+  PaperTemplate paper;
+  double spacing;
+  int lineColorValue;
+  int paperColorValue;
+  bool fixed;
+  CustomPaperDesign? customDesign;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'x': x,
+    'y': y,
+    'w': width,
+    'h': height,
+    'paper': paper.name,
+    'spacing': spacing,
+    'lineColor': lineColorValue,
+    'paperColor': paperColorValue,
+    if (fixed) 'fixed': true,
+    if (customDesign != null) 'design': customDesign!.toJson(),
+  };
+  factory PartialTemplate.fromJson(Map<String, dynamic> j) => PartialTemplate(
+    id: j['id'] as String?,
+    x: (j['x'] as num?)?.toDouble() ?? 0,
+    y: (j['y'] as num?)?.toDouble() ?? 0,
+    width: (j['w'] as num?)?.toDouble() ?? 300,
+    height: (j['h'] as num?)?.toDouble() ?? 300,
+    paper: PaperTemplate.fromName(j['paper'] as String?),
+    spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
+    lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
+    paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+    fixed: j['fixed'] as bool? ?? false,
+    customDesign: j['design'] is Map
+        ? CustomPaperDesign.fromJson(
+            Map<String, dynamic>.from(j['design'] as Map),
+          )
+        : null,
+  );
+}
+
+/// One labelled field box inside a custom paper design (記入欄).
+class PaperField {
+  PaperField({
+    this.label = '',
+    this.x = 0.05,
+    this.y = 0.05,
+    this.width = 0.4,
+    this.height = 0.08,
+  });
+  String label;
+  double x, y, width, height; // fractions of page size
+  Map<String, dynamic> toJson() => {
+    'label': label,
+    'x': x,
+    'y': y,
+    'w': width,
+    'h': height,
+  };
+  factory PaperField.fromJson(Map<String, dynamic> j) => PaperField(
+    label: j['label'] as String? ?? '',
+    x: (j['x'] as num?)?.toDouble() ?? 0.05,
+    y: (j['y'] as num?)?.toDouble() ?? 0.05,
+    width: (j['w'] as num?)?.toDouble() ?? 0.4,
+    height: (j['h'] as num?)?.toDouble() ?? 0.08,
+  );
+}
+
+/// User-designed paper (カスタム用紙メーカー): base ruling pattern plus an
+/// optional second pattern overlay, heading, table, fields, background.
+class CustomPaperDesign {
+  CustomPaperDesign({
+    String? id,
+    this.name = 'カスタム用紙',
+    this.pattern = 'lined', // none|lined|vertical|grid|dots
+    this.overlayPattern = 'none',
+    this.spacing = 32,
+    this.overlaySpacing = 16,
+    this.lineWidth = 1,
+    this.lineColorValue = 0xFFB9C8E8,
+    this.overlayColorValue = 0xFFD8E2F2,
+    this.paperColorValue = 0xFFFFFFFF,
+    this.heading = '',
+    this.tableRows = 0,
+    this.tableCols = 0,
+    List<PaperField>? fields,
+    this.backgroundImagePath,
+    this.width = 720,
+    this.height = 1018,
+  }) : id = id ?? newId(),
+       fields = fields ?? [];
+  final String id;
+  String name;
+  String pattern;
+  String overlayPattern;
+  double spacing;
+  double overlaySpacing;
+  double lineWidth;
+  int lineColorValue;
+  int overlayColorValue;
+  int paperColorValue;
+  String heading;
+  int tableRows;
+  int tableCols;
+  List<PaperField> fields;
+  String? backgroundImagePath;
+  double width;
+  double height;
+  CustomPaperDesign copy({bool freshId = false}) {
+    final j = toJson();
+    if (freshId) j['id'] = newId();
+    return CustomPaperDesign.fromJson(j);
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'pattern': pattern,
+    'overlay': overlayPattern,
+    'spacing': spacing,
+    'overlaySpacing': overlaySpacing,
+    'lineWidth': lineWidth,
+    'lineColor': lineColorValue,
+    'overlayColor': overlayColorValue,
+    'paperColor': paperColorValue,
+    'heading': heading,
+    'tableRows': tableRows,
+    'tableCols': tableCols,
+    'fields': fields.map((f) => f.toJson()).toList(),
+    if (backgroundImagePath != null) 'bgImage': backgroundImagePath,
+    'w': width,
+    'h': height,
+  };
+  factory CustomPaperDesign.fromJson(Map<String, dynamic> j) =>
+      CustomPaperDesign(
+        id: j['id'] as String?,
+        name: j['name'] as String? ?? 'カスタム用紙',
+        pattern: j['pattern'] as String? ?? 'lined',
+        overlayPattern: j['overlay'] as String? ?? 'none',
+        spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
+        overlaySpacing: (j['overlaySpacing'] as num?)?.toDouble() ?? 16,
+        lineWidth: (j['lineWidth'] as num?)?.toDouble() ?? 1,
+        lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
+        overlayColorValue: (j['overlayColor'] as num?)?.toInt() ?? 0xFFD8E2F2,
+        paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+        heading: j['heading'] as String? ?? '',
+        tableRows: (j['tableRows'] as num?)?.toInt() ?? 0,
+        tableCols: (j['tableCols'] as num?)?.toInt() ?? 0,
+        fields: ((j['fields'] as List?) ?? [])
+            .map(
+              (e) => PaperField.fromJson(Map<String, dynamic>.from(e as Map)),
+            )
+            .toList(),
+        backgroundImagePath: j['bgImage'] as String?,
+        width: (j['w'] as num?)?.toDouble() ?? 720,
+        height: (j['h'] as num?)?.toDouble() ?? 1018,
+      );
+}
+
+/// One archived answer attempt (解答履歴): strokes that were on the
+/// answer layer, kept so attempts can be shown/compared/restored.
+class AnswerAttempt {
+  AnswerAttempt({
+    String? id,
+    required this.label,
+    DateTime? createdAt,
+    List<Stroke>? strokes,
+    List<TextItem>? texts,
+  }) : id = id ?? newId(),
+       createdAt = createdAt ?? DateTime.now(),
+       strokes = strokes ?? [],
+       texts = texts ?? [];
+  final String id;
+  String label;
+  final DateTime createdAt;
+  final List<Stroke> strokes;
+  final List<TextItem> texts;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'createdAt': createdAt.toIso8601String(),
+    'strokes': strokes.map((s) => s.toJson()).toList(),
+    'texts': texts.map((t) => t.toJson()).toList(),
+  };
+  factory AnswerAttempt.fromJson(Map<String, dynamic> j) => AnswerAttempt(
+    id: j['id'] as String?,
+    label: j['label'] as String? ?? '解答',
+    createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
+    strokes: ((j['strokes'] as List?) ?? [])
+        .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    texts: ((j['texts'] as List?) ?? [])
+        .map((e) => TextItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+  );
+}
+
+/// A partially-expanded region of a normal page (部分無限キャンバス):
+/// the rectangle that was stretched; kept for display/removal info.
+class ExpansionZone {
+  ExpansionZone({
+    String? id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+  }) : id = id ?? newId();
+  final String id;
+  double x, y, width, height;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'x': x,
+    'y': y,
+    'w': width,
+    'h': height,
+  };
+  factory ExpansionZone.fromJson(Map<String, dynamic> j) => ExpansionZone(
+    id: j['id'] as String?,
+    x: (j['x'] as num?)?.toDouble() ?? 0,
+    y: (j['y'] as num?)?.toDouble() ?? 0,
+    width: (j['w'] as num?)?.toDouble() ?? 200,
+    height: (j['h'] as num?)?.toDouble() ?? 200,
+  );
+}
+
 class NotePage {
   NotePage({
     String? id,
@@ -781,11 +1193,31 @@ class NotePage {
     this.manuscriptText = '',
     this.manuscriptGroupId,
     this.manuscriptPageIndex = 0,
+    List<PageLayer>? layers,
+    List<PartialTemplate>? partialTemplates,
+    this.customDesign,
+    List<AnswerAttempt>? answerAttempts,
+    List<ExpansionZone>? expansionZones,
+    List<DynamicObject>? objects,
+    this.pdfBrightness = 0,
+    this.pdfContrast = 1,
+    this.pdfGrayscale = false,
+    this.pdfInvert = false,
+    this.pdfTransparent = false,
+    this.pdfTintValue,
+    this.pdfRotation = 0,
+    this.linkedAnswerNoteId,
+    this.sourceRef,
   }) : id = id ?? newId(),
        strokes = strokes ?? [],
        texts = texts ?? [],
        images = images ?? [],
-       masks = masks ?? [];
+       masks = masks ?? [],
+       layers = layers ?? PageLayer.defaults(),
+       partialTemplates = partialTemplates ?? [],
+       answerAttempts = answerAttempts ?? [],
+       expansionZones = expansionZones ?? [],
+       objects = objects ?? [];
 
   final String id;
 
@@ -835,6 +1267,59 @@ class NotePage {
   String? manuscriptGroupId;
   int manuscriptPageIndex;
 
+  /// Layers (bottom first). Always present; legacy pages get defaults.
+  final List<PageLayer> layers;
+
+  /// Paper templates placed on part of this page.
+  final List<PartialTemplate> partialTemplates;
+
+  /// Custom paper design applied to the whole page (カスタム用紙).
+  CustomPaperDesign? customDesign;
+
+  /// Archived answer attempts for this page.
+  final List<AnswerAttempt> answerAttempts;
+
+  /// Partially expanded regions (部分無限キャンバス).
+  final List<ExpansionZone> expansionZones;
+  final List<DynamicObject> objects;
+  double pdfBrightness, pdfContrast, pdfRotation;
+  bool pdfGrayscale, pdfInvert, pdfTransparent;
+  int? pdfTintValue;
+  String? linkedAnswerNoteId;
+  String? sourceRef;
+
+  PageLayer? layerById(String? id) {
+    if (id == null) return null;
+    for (final l in layers) {
+      if (l.id == id) return l;
+    }
+    return null;
+  }
+
+  PageLayer? layerByKind(String kind) {
+    for (final l in layers) {
+      if (l.kind == kind) return l;
+    }
+    return null;
+  }
+
+  /// Effective layer id for a stroke (explicit or default by kind).
+  String layerIdForStroke(Stroke s) =>
+      s.layerId ??
+      (s.pen == PenType.highlighter
+          ? 'highlighter'
+          : s.shape
+          ? 'shape'
+          : 'handwriting');
+  String layerIdForText(TextItem t) => t.layerId ?? 'handwriting';
+  String layerIdForImage(ImageItem i) => i.layerId ?? 'image';
+  String layerIdForMask(MaskRect m) => m.layerId ?? 'handwriting';
+  String layerIdForObject(DynamicObject o) => o.layerId ?? 'handwriting';
+
+  bool layerVisible(String id) => layerById(id)?.visible ?? true;
+  bool layerLocked(String id) => layerById(id)?.locked ?? false;
+  double layerOpacity(String id) => layerById(id)?.opacity ?? 1;
+
   bool get isManuscript => !isPdf && paper == PaperTemplate.manuscript;
 
   /// Effective manuscript settings (defaults for legacy pages).
@@ -882,53 +1367,102 @@ class NotePage {
     if (manuscriptText.isNotEmpty) 'msText': manuscriptText,
     if (manuscriptGroupId != null) 'msGroup': manuscriptGroupId,
     if (manuscriptPageIndex != 0) 'msIndex': manuscriptPageIndex,
+    'layers': layers.map((l) => l.toJson()).toList(),
+    if (partialTemplates.isNotEmpty)
+      'partials': partialTemplates.map((t) => t.toJson()).toList(),
+    if (customDesign != null) 'customDesign': customDesign!.toJson(),
+    if (answerAttempts.isNotEmpty)
+      'attempts': answerAttempts.map((a) => a.toJson()).toList(),
+    if (expansionZones.isNotEmpty)
+      'expansions': expansionZones.map((z) => z.toJson()).toList(),
+    if (objects.isNotEmpty) 'objects': objects.map((o) => o.toJson()).toList(),
+    if (pdfBrightness != 0) 'pdfBright': pdfBrightness,
+    if (pdfContrast != 1) 'pdfContrast': pdfContrast,
+    if (pdfGrayscale) 'pdfGray': true,
+    if (pdfInvert) 'pdfInvert': true,
+    if (pdfTransparent) 'pdfTrans': true,
+    if (pdfTintValue != null) 'pdfTint': pdfTintValue,
+    if (pdfRotation != 0) 'pdfRot': pdfRotation,
+    if (linkedAnswerNoteId != null) 'linkedAnswer': linkedAnswerNoteId,
+    if (sourceRef != null) 'sourceRef': sourceRef,
   };
 
-  factory NotePage.fromJson(Map<String, dynamic> j, {bool freshId = false}) =>
-      NotePage(
-        id: freshId ? null : j['id'] as String?,
-        width: (j['w'] as num?)?.toDouble() ?? 595,
-        height: (j['h'] as num?)?.toDouble() ?? 842,
-        paper: PaperTemplate.fromName(j['paper'] as String?),
-        paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
-        lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
-        spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
-        lineWidth: (j['lineWidth'] as num?)?.toDouble() ?? 1,
-        paperInset: (j['paperInset'] as num?)?.toDouble() ?? 0,
-        pdfPath: j['pdfPath'] as String?,
-        pdfPageIndex: (j['pdfPage'] as num?)?.toInt(),
-        pdfWidth: (j['pdfW'] as num?)?.toDouble(),
-        pdfHeight: (j['pdfH'] as num?)?.toDouble(),
-        marginLeft: (j['mL'] as num?)?.toDouble() ?? 0,
-        marginRight: (j['mR'] as num?)?.toDouble() ?? 0,
-        marginTop: (j['mT'] as num?)?.toDouble() ?? 0,
-        marginBottom: (j['mB'] as num?)?.toDouble() ?? 0,
-        marginPaper: PaperTemplate.fromName(j['marginPaper'] as String?),
-        strokes: ((j['strokes'] as List?) ?? [])
-            .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        texts: ((j['texts'] as List?) ?? [])
-            .map((e) => TextItem.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        images: ((j['images'] as List?) ?? [])
-            .map((e) => ImageItem.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        masks: ((j['masks'] as List?) ?? [])
-            .map((e) => MaskRect.fromJson(Map<String, dynamic>.from(e as Map)))
-            .toList(),
-        templateImagePath: j['tplImg'] as String?,
-        templatePdfPath: j['tplPdf'] as String?,
-        bookmarked: j['bookmarked'] as bool? ?? false,
-        pdfText: j['pdfText'] as String? ?? '',
-        manuscriptSettings: j['ms'] is Map
-            ? ManuscriptSettings.fromJson(
-                Map<String, dynamic>.from(j['ms'] as Map),
-              )
-            : null,
-        manuscriptText: j['msText'] as String? ?? '',
-        manuscriptGroupId: j['msGroup'] as String?,
-        manuscriptPageIndex: (j['msIndex'] as num?)?.toInt() ?? 0,
-      );
+  factory NotePage.fromJson(
+    Map<String, dynamic> j, {
+    bool freshId = false,
+  }) => NotePage(
+    id: freshId ? null : j['id'] as String?,
+    width: (j['w'] as num?)?.toDouble() ?? 595,
+    height: (j['h'] as num?)?.toDouble() ?? 842,
+    paper: PaperTemplate.fromName(j['paper'] as String?),
+    paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+    lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
+    spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
+    lineWidth: (j['lineWidth'] as num?)?.toDouble() ?? 1,
+    paperInset: (j['paperInset'] as num?)?.toDouble() ?? 0,
+    pdfPath: j['pdfPath'] as String?,
+    pdfPageIndex: (j['pdfPage'] as num?)?.toInt(),
+    pdfWidth: (j['pdfW'] as num?)?.toDouble(),
+    pdfHeight: (j['pdfH'] as num?)?.toDouble(),
+    marginLeft: (j['mL'] as num?)?.toDouble() ?? 0,
+    marginRight: (j['mR'] as num?)?.toDouble() ?? 0,
+    marginTop: (j['mT'] as num?)?.toDouble() ?? 0,
+    marginBottom: (j['mB'] as num?)?.toDouble() ?? 0,
+    marginPaper: PaperTemplate.fromName(j['marginPaper'] as String?),
+    strokes: ((j['strokes'] as List?) ?? [])
+        .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    texts: ((j['texts'] as List?) ?? [])
+        .map((e) => TextItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    images: ((j['images'] as List?) ?? [])
+        .map((e) => ImageItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    masks: ((j['masks'] as List?) ?? [])
+        .map((e) => MaskRect.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    templateImagePath: j['tplImg'] as String?,
+    templatePdfPath: j['tplPdf'] as String?,
+    bookmarked: j['bookmarked'] as bool? ?? false,
+    pdfText: j['pdfText'] as String? ?? '',
+    manuscriptSettings: j['ms'] is Map
+        ? ManuscriptSettings.fromJson(Map<String, dynamic>.from(j['ms'] as Map))
+        : null,
+    manuscriptText: j['msText'] as String? ?? '',
+    manuscriptGroupId: j['msGroup'] as String?,
+    manuscriptPageIndex: (j['msIndex'] as num?)?.toInt() ?? 0,
+    layers: (j['layers'] as List?)
+        ?.map((e) => PageLayer.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    partialTemplates: ((j['partials'] as List?) ?? [])
+        .map(
+          (e) => PartialTemplate.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList(),
+    customDesign: j['customDesign'] is Map
+        ? CustomPaperDesign.fromJson(
+            Map<String, dynamic>.from(j['customDesign'] as Map),
+          )
+        : null,
+    answerAttempts: ((j['attempts'] as List?) ?? [])
+        .map((e) => AnswerAttempt.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    expansionZones: ((j['expansions'] as List?) ?? [])
+        .map((e) => ExpansionZone.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    objects: ((j['objects'] as List?) ?? [])
+        .map((e) => DynamicObject.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    pdfBrightness: (j['pdfBright'] as num?)?.toDouble() ?? 0,
+    pdfContrast: (j['pdfContrast'] as num?)?.toDouble() ?? 1,
+    pdfGrayscale: j['pdfGray'] as bool? ?? false,
+    pdfInvert: j['pdfInvert'] as bool? ?? false,
+    pdfTransparent: j['pdfTrans'] as bool? ?? false,
+    pdfTintValue: (j['pdfTint'] as num?)?.toInt(),
+    pdfRotation: (j['pdfRot'] as num?)?.toDouble() ?? 0,
+    linkedAnswerNoteId: j['linkedAnswer'] as String?,
+    sourceRef: j['sourceRef'] as String?,
+  );
 }
 
 /// A named viewpoint on an infinite canvas.
@@ -1279,13 +1813,21 @@ class AppSettings {
     List<String>? recentTools,
     this.workspaceSession,
     this.leftHanded = false,
-  }) : favoritePapers = favoritePapers ?? [],
+    List<CustomPaperDesign>? customPaperDesigns,
+    this.toolbarPosition = 'top',
+    this.toolbarPreset = '標準',
+    List<String>? quickTools,
+    List<CustomStamp>? customStamps,
+  }) : customPaperDesigns = customPaperDesigns ?? [],
+       favoritePapers = favoritePapers ?? [],
        recentPapers = recentPapers ?? [],
        savedPapers = savedPapers ?? [],
        favoriteTools = favoriteTools ?? [],
        recentTools = recentTools ?? [],
        keptPenColors = keptPenColors ?? [...defaultKeptPenColors],
-       penPresets = penPresets ?? [];
+       penPresets = penPresets ?? [],
+       quickTools = quickTools ?? ['pen', 'eraser', 'lasso', 'shape'],
+       customStamps = customStamps ?? [];
   bool darkMode;
 
   /// false = finger scrolls/zooms, stylus draws (recommended with a pen).
@@ -1364,6 +1906,13 @@ class AppSettings {
   /// Zoom writing window controls on the left for left-handed users.
   bool leftHanded;
 
+  /// Designs made in the custom paper maker (reusable / exportable).
+  List<CustomPaperDesign> customPaperDesigns;
+  String toolbarPosition;
+  String toolbarPreset;
+  List<String> quickTools;
+  List<CustomStamp> customStamps;
+
   /// Record a paper template as recently used (most recent first).
   void touchRecentPaper(PaperTemplate paper) {
     recentPapers.remove(paper.name);
@@ -1416,6 +1965,11 @@ class AppSettings {
     'recentTools': recentTools,
     if (workspaceSession != null) 'workspaceSession': workspaceSession,
     if (leftHanded) 'leftHanded': true,
+    'customPaperDesigns': customPaperDesigns.map((d) => d.toJson()).toList(),
+    'toolbarPosition': toolbarPosition,
+    'toolbarPreset': toolbarPreset,
+    'quickTools': quickTools,
+    'customStamps': customStamps.map((e) => e.toJson()).toList(),
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -1469,6 +2023,20 @@ class AppSettings {
         .toList(),
     workspaceSession: j['workspaceSession'] as String?,
     leftHanded: j['leftHanded'] as bool? ?? false,
+    customPaperDesigns: ((j['customPaperDesigns'] as List?) ?? [])
+        .map(
+          (e) =>
+              CustomPaperDesign.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList(),
+    toolbarPosition: j['toolbarPosition'] as String? ?? 'top',
+    toolbarPreset: j['toolbarPreset'] as String? ?? '標準',
+    quickTools: ((j['quickTools'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    customStamps: ((j['customStamps'] as List?) ?? [])
+        .map((e) => CustomStamp.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
   );
 }
 
@@ -1796,6 +2364,8 @@ class Library {
     List<CustomTemplate>? templates,
     List<AlarmItem>? alarms,
     List<DayLabel>? dayLabels,
+    List<ProblemObject>? problems,
+    List<ProblemSet>? problemSets,
     AppSettings? settings,
   }) : notes = notes ?? [],
        folders = folders ?? [],
@@ -1810,6 +2380,8 @@ class Library {
        templates = templates ?? [],
        alarms = alarms ?? [],
        dayLabels = dayLabels ?? [],
+       problems = problems ?? [],
+       problemSets = problemSets ?? [],
        settings = settings ?? AppSettings();
 
   final List<Note> notes;
@@ -1825,6 +2397,8 @@ class Library {
   final List<CustomTemplate> templates;
   final List<AlarmItem> alarms;
   final List<DayLabel> dayLabels;
+  final List<ProblemObject> problems;
+  final List<ProblemSet> problemSets;
   AppSettings settings;
 
   Map<String, dynamic> toJson() => {
@@ -1842,6 +2416,8 @@ class Library {
     'templates': templates.map((t) => t.toJson()).toList(),
     'alarms': alarms.map((a) => a.toJson()).toList(),
     'dayLabels': dayLabels.map((l) => l.toJson()).toList(),
+    'problems': problems.map((e) => e.toJson()).toList(),
+    'problemSets': problemSets.map((e) => e.toJson()).toList(),
     'settings': settings.toJson(),
   };
 
@@ -1887,9 +2463,291 @@ class Library {
     dayLabels: ((j['dayLabels'] as List?) ?? [])
         .map((e) => DayLabel.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
+    problems: ((j['problems'] as List?) ?? [])
+        .map((e) => ProblemObject.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    problemSets: ((j['problemSets'] as List?) ?? [])
+        .map((e) => ProblemSet.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
     settings: j['settings'] is Map
         ? AppSettings.fromJson(Map<String, dynamic>.from(j['settings'] as Map))
         : AppSettings(),
+  );
+}
+
+/// Re-editable object placed on a page (math/table/checklist/sticky/
+/// collapsible/link/timer/problem). [data] holds kind-specific fields.
+class DynamicObject {
+  DynamicObject({
+    String? id,
+    required this.kind,
+    this.x = 80,
+    this.y = 80,
+    this.width = 280,
+    this.height = 160,
+    this.rotation = 0,
+    this.locked = false,
+    this.layerId,
+    this.groupId,
+    Map<String, dynamic>? data,
+  }) : id = id ?? newId(),
+       data = data ?? {};
+  final String id;
+  String kind;
+  double x, y, width, height, rotation;
+  bool locked;
+  String? layerId;
+  String? groupId;
+  Map<String, dynamic> data;
+  String get title => (data['title'] as String?) ?? kindLabel(kind);
+  static String kindLabel(String k) => switch (k) {
+    'math' => '数式',
+    'table' => '表',
+    'checklist' => 'チェックリスト',
+    'sticky' => '付箋',
+    'collapsible' => '折りたたみ解説',
+    'link' => '参照リンク',
+    'timer' => '問題演習タイマー',
+    'problem' => '問題',
+    _ => k,
+  };
+  DynamicObject copy({bool freshId = false}) => DynamicObject(
+    id: freshId ? null : id,
+    kind: kind,
+    x: x,
+    y: y,
+    width: width,
+    height: height,
+    rotation: rotation,
+    locked: locked,
+    layerId: layerId,
+    groupId: groupId,
+    data: Map<String, dynamic>.from(data),
+  );
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'kind': kind,
+    'x': x,
+    'y': y,
+    'w': width,
+    'h': height,
+    if (rotation != 0) 'rot': rotation,
+    if (locked) 'locked': true,
+    if (layerId != null) 'layer': layerId,
+    if (groupId != null) 'group': groupId,
+    'data': data,
+  };
+  factory DynamicObject.fromJson(Map<String, dynamic> j) => DynamicObject(
+    id: j['id'] as String?,
+    kind: j['kind'] as String? ?? 'sticky',
+    x: (j['x'] as num?)?.toDouble() ?? 80,
+    y: (j['y'] as num?)?.toDouble() ?? 80,
+    width: (j['w'] as num?)?.toDouble() ?? 280,
+    height: (j['h'] as num?)?.toDouble() ?? 160,
+    rotation: (j['rot'] as num?)?.toDouble() ?? 0,
+    locked: j['locked'] as bool? ?? false,
+    layerId: j['layer'] as String?,
+    groupId: j['group'] as String?,
+    data: j['data'] is Map ? Map<String, dynamic>.from(j['data'] as Map) : {},
+  );
+}
+
+class CustomStamp {
+  CustomStamp({
+    String? id,
+    required this.name,
+    required this.strokes,
+    this.text,
+  }) : id = id ?? newId();
+  final String id;
+  String name;
+  List<Stroke> strokes;
+  String? text;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    if (text != null) 'text': text,
+    'strokes': strokes.map((s) => s.toJson()).toList(),
+  };
+  factory CustomStamp.fromJson(Map<String, dynamic> j) => CustomStamp(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'スタンプ',
+    text: j['text'] as String?,
+    strokes: ((j['strokes'] as List?) ?? [])
+        .map((e) => Stroke.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+  );
+}
+
+class ProblemAttempt {
+  ProblemAttempt({
+    String? id,
+    required this.answer,
+    required this.at,
+    this.correct,
+    this.score,
+    this.seconds = 0,
+    this.manual = false,
+  }) : id = id ?? newId();
+  final String id;
+  String answer;
+  DateTime at;
+  bool? correct;
+  double? score;
+  int seconds;
+  bool manual;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'answer': answer,
+    'at': at.toIso8601String(),
+    if (correct != null) 'correct': correct,
+    if (score != null) 'score': score,
+    'seconds': seconds,
+    if (manual) 'manual': true,
+  };
+  factory ProblemAttempt.fromJson(Map<String, dynamic> j) => ProblemAttempt(
+    id: j['id'] as String?,
+    answer: j['answer'] as String? ?? '',
+    at: DateTime.tryParse(j['at'] as String? ?? '') ?? DateTime.now(),
+    correct: j['correct'] as bool?,
+    score: (j['score'] as num?)?.toDouble(),
+    seconds: (j['seconds'] as num?)?.toInt() ?? 0,
+    manual: j['manual'] as bool? ?? false,
+  );
+}
+
+/// A problem clipped/registered from a note or PDF, with full study meta.
+class ProblemObject {
+  ProblemObject({
+    String? id,
+    required this.question,
+    this.imagePath,
+    this.subject = 'その他',
+    this.unit = '',
+    this.number = '',
+    this.difficulty = 2,
+    this.points = 1,
+    this.myAnswer = '',
+    this.modelAnswer = '',
+    List<String>? acceptedAnswers,
+    this.explanation = '',
+    List<String>? hints,
+    this.correct,
+    List<ProblemAttempt>? attempts,
+    this.sourceNoteId,
+    this.sourcePageId,
+    this.sourceRef = '',
+    List<String>? linkedCardIds,
+    this.memo = '',
+    List<String>? tags,
+    DateTime? createdAt,
+    List<DateTime>? reviewHistory,
+  }) : id = id ?? newId(),
+       acceptedAnswers = acceptedAnswers ?? [],
+       hints = hints ?? [],
+       attempts = attempts ?? [],
+       linkedCardIds = linkedCardIds ?? [],
+       tags = tags ?? [],
+       reviewHistory = reviewHistory ?? [],
+       createdAt = createdAt ?? DateTime.now();
+  final String id;
+  String question;
+  String? imagePath;
+  String subject, unit, number;
+  int difficulty;
+  double points;
+  String myAnswer, modelAnswer, explanation, memo, sourceRef;
+  List<String> acceptedAnswers, hints, linkedCardIds, tags;
+  bool? correct;
+  List<ProblemAttempt> attempts;
+  String? sourceNoteId, sourcePageId;
+  DateTime createdAt;
+  List<DateTime> reviewHistory;
+  int get mistakeCount => attempts.where((a) => a.correct == false).length;
+  DateTime? get lastAnsweredAt => attempts.isEmpty ? null : attempts.last.at;
+  int get lastSeconds => attempts.isEmpty ? 0 : attempts.last.seconds;
+  bool get isWeak => mistakeCount > 0 && (correct != true || mistakeCount >= 2);
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'q': question,
+    if (imagePath != null) 'img': imagePath,
+    'subject': subject,
+    'unit': unit,
+    'number': number,
+    'difficulty': difficulty,
+    'points': points,
+    'my': myAnswer,
+    'model': modelAnswer,
+    'accepted': acceptedAnswers,
+    'exp': explanation,
+    'hints': hints,
+    if (correct != null) 'correct': correct,
+    'attempts': attempts.map((a) => a.toJson()).toList(),
+    if (sourceNoteId != null) 'srcNote': sourceNoteId,
+    if (sourcePageId != null) 'srcPage': sourcePageId,
+    'srcRef': sourceRef,
+    'cards': linkedCardIds,
+    'memo': memo,
+    'tags': tags,
+    'createdAt': createdAt.toIso8601String(),
+    'reviews': reviewHistory.map((e) => e.toIso8601String()).toList(),
+  };
+  factory ProblemObject.fromJson(Map<String, dynamic> j) => ProblemObject(
+    id: j['id'] as String?,
+    question: j['q'] as String? ?? '',
+    imagePath: j['img'] as String?,
+    subject: j['subject'] as String? ?? 'その他',
+    unit: j['unit'] as String? ?? '',
+    number: j['number'] as String? ?? '',
+    difficulty: (j['difficulty'] as num?)?.toInt() ?? 2,
+    points: (j['points'] as num?)?.toDouble() ?? 1,
+    myAnswer: j['my'] as String? ?? '',
+    modelAnswer: j['model'] as String? ?? '',
+    acceptedAnswers: ((j['accepted'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    explanation: j['exp'] as String? ?? '',
+    hints: ((j['hints'] as List?) ?? []).map((e) => e.toString()).toList(),
+    correct: j['correct'] as bool?,
+    attempts: ((j['attempts'] as List?) ?? [])
+        .map(
+          (e) => ProblemAttempt.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList(),
+    sourceNoteId: j['srcNote'] as String?,
+    sourcePageId: j['srcPage'] as String?,
+    sourceRef: j['srcRef'] as String? ?? '',
+    linkedCardIds: ((j['cards'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    memo: j['memo'] as String? ?? '',
+    tags: ((j['tags'] as List?) ?? []).map((e) => e.toString()).toList(),
+    createdAt: DateTime.tryParse(j['createdAt'] as String? ?? ''),
+    reviewHistory: ((j['reviews'] as List?) ?? [])
+        .map((e) => DateTime.tryParse(e.toString()))
+        .whereType<DateTime>()
+        .toList(),
+  );
+}
+
+class ProblemSet {
+  ProblemSet({String? id, required this.name, List<String>? problemIds})
+    : id = id ?? newId(),
+      problemIds = problemIds ?? [];
+  final String id;
+  String name;
+  List<String> problemIds;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'problems': problemIds,
+  };
+  factory ProblemSet.fromJson(Map<String, dynamic> j) => ProblemSet(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? '問題集',
+    problemIds: ((j['problems'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
   );
 }
 

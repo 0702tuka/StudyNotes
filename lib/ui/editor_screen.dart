@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -21,6 +22,8 @@ import '../ink/ink_engine.dart';
 import '../ink/shape_recognition.dart';
 import '../ink/viewport_transform.dart';
 import '../models/models.dart';
+import '../models/page_ops.dart';
+import '../services/storage.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import '../services/pencilkit.dart';
@@ -34,7 +37,11 @@ import 'paper_picker.dart';
 import 'recording_actions.dart';
 import 'ruler.dart';
 import 'pencilkit_screen.dart';
+import 'problem_screen.dart';
 import 'text_fonts.dart';
+
+part 'editor_page_tools.dart';
+part 'editor_batch2.dart';
 
 enum Tool { pen, eraser, strokeEraser, lasso, shape, text, pan, laser, mask }
 
@@ -249,6 +256,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   bool _erasing = false;
 
   bool _sidebarOpen = false;
+  // Display mode / layers / smart eraser / structural undo.
+  String _displayMode = 'normal';
+  String? _activeLayerId;
+  String _eraserMode = 'all';
+  int? _eraserColor;
+  PenType? _eraserPen;
+  String? _eraserLayerId;
+  bool _eraserAutoReturn = false;
+  Tool? _toolBeforeEraser;
+  String? _compareAttemptId;
+  final List<String> _pageUndo = [];
+  final List<String> _pageRedo = [];
   // Mini study timer inside the editor.
   int _miniSeconds = 0;
   bool _miniRunning = false;
@@ -311,6 +330,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   bool _zoomAutoAdvance = true;
   double _zoomLineStartX = 80;
   bool _zoomWriting = false;
+  bool _objectMode = false;
+  final Set<String> _selectedObjects = {};
+  final Map<String, Timer> _objectTimers = {};
+  String _selectionKind = 'auto';
+  bool _symmetryDraw = false;
+  bool _bezierMode = false;
+  bool _snapEnabled = true;
+  final List<int> _pageHistory = [];
 
   Note? get _note => ref.read(libraryProvider.notifier).noteById(widget.noteId);
   NotePage get _page =>
@@ -637,6 +664,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _lastPanLocal = e.localPosition;
       return;
     }
+    if (_editingLocked) {
+      _panPointer = e.pointer;
+      _activePointer = e.pointer;
+      _lastPanLocal = e.localPosition;
+      return;
+    }
     // Manuscript text mode: the keyboard writes, the pointer only pans.
     if (_page.isManuscript &&
         _page.manuscript.isTextMode &&
@@ -926,25 +959,37 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   void _applyEraser(InkPoint cp) {
     final r = _eraserRadius / _scale;
+    final filter = _eraserFilter;
+    final targets = _page.strokes
+        .where((s) => filter.allowsStroke(_page, s))
+        .toList();
+    final kept = _page.strokes
+        .where((s) => !filter.allowsStroke(_page, s))
+        .toList();
     final result = _tool == Tool.eraser
-        ? erasePartial(_page.strokes, cp, r)
-        : eraseStrokes(_page.strokes, cp, r);
+        ? erasePartial(targets, cp, r)
+        : eraseStrokes(targets, cp, r);
     _page.strokes
       ..clear()
+      ..addAll(kept)
       ..addAll(result);
     // Text boxes are erased whole when the eraser touches them, unless
     // protected via the long-press menu (erasable == false). The history
     // snapshot taken at eraser-down includes texts, so undo restores them.
     _page.texts.removeWhere(
-      (t) => t.erasable && _textRect(t).inflate(r).contains(Offset(cp.x, cp.y)),
+      (t) =>
+          filter.allowsText(_page, t) &&
+          _textRect(t).inflate(r).contains(Offset(cp.x, cp.y)),
     );
     _page.masks.removeWhere(
-      (m) => Rect.fromLTWH(
-        m.x,
-        m.y,
-        m.width,
-        m.height,
-      ).inflate(r).contains(Offset(cp.x, cp.y)),
+      (m) =>
+          filter.allowsMask(_page, m) &&
+          Rect.fromLTWH(
+            m.x,
+            m.y,
+            m.width,
+            m.height,
+          ).inflate(r).contains(Offset(cp.x, cp.y)),
     );
     _tick.value++;
   }
@@ -1340,6 +1385,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _longPressFired = false;
       return;
     }
+    if (_erasing) {
+      _erasing = false;
+      if (_eraserAutoReturn && _toolBeforeEraser != null) {
+        setState(() => _tool = _toolBeforeEraser!);
+      }
+      _changed();
+    }
     if (_tool == Tool.mask && _maskStart != null && _livePoints != null) {
       final a = _maskStart!;
       final pts = _livePoints!;
@@ -1470,6 +1522,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 shape: true,
                 recordingId: _recording ? _pendingRecordingId : null,
                 recordingOffsetMs: _recording ? _recordElapsed * 1000 : null,
+                layerId: _activeLayerId,
               ),
             );
           }
@@ -1498,17 +1551,71 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             );
           }
         } else {
+          var finalPts = pts;
+          if (_bezierMode && pts.length > 3) {
+            // Chaikin corner-cutting approximates a Bezier-smooth curve.
+            for (var pass = 0; pass < 2; pass++) {
+              final out = <InkPoint>[finalPts.first];
+              for (var i = 0; i < finalPts.length - 1; i++) {
+                final a = finalPts[i], b = finalPts[i + 1];
+                out.add(
+                  InkPoint(
+                    a.x * 0.75 + b.x * 0.25,
+                    a.y * 0.75 + b.y * 0.25,
+                    pressure: a.pressure,
+                    t: a.t,
+                  ),
+                );
+                out.add(
+                  InkPoint(
+                    a.x * 0.25 + b.x * 0.75,
+                    a.y * 0.25 + b.y * 0.75,
+                    pressure: b.pressure,
+                    t: b.t,
+                  ),
+                );
+              }
+              out.add(finalPts.last);
+              finalPts = out;
+            }
+          }
           _page.strokes.add(
             Stroke(
               pen: _pen,
               colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
               width: _width,
-              points: pts,
+              points: finalPts,
               shape: isShape,
               recordingId: _recording ? _pendingRecordingId : null,
               recordingOffsetMs: _recording ? _recordElapsed * 1000 : null,
+              layerId: _activeLayerId,
             ),
           );
+          if (_symmetryDraw) {
+            final axis = _page.canvasWidth / 2;
+            _page.strokes.add(
+              Stroke(
+                pen: _pen,
+                colorValue: Color(_color)
+                    .withValues(alpha: _opacity)
+                    .toARGB32(),
+                width: _width,
+                shape: isShape,
+                layerId: _activeLayerId,
+                points: finalPts
+                    .map(
+                      (pt) => InkPoint(
+                        axis * 2 - pt.x,
+                        pt.y,
+                        pressure: pt.pressure,
+                        tilt: pt.tilt,
+                        t: pt.t,
+                      ),
+                    )
+                    .toList(),
+              ),
+            );
+          }
         }
         _changed();
         _msMaybePrepareNext(pts);
@@ -1783,6 +1890,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     _pageIndex = _pageIndex.clamp(0, note.pages.length - 1);
+    if (_pageHistory.isEmpty || _pageHistory.last != _pageIndex) {
+      _pageHistory.add(_pageIndex);
+      if (_pageHistory.length > 30) _pageHistory.removeAt(0);
+    }
     final page = _page;
     _reportTabState();
     final wide = MediaQuery.sizeOf(context).width >= 600;
@@ -1878,8 +1989,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               IconButton(
                 tooltip: '元に戻す',
                 icon: const Icon(Icons.undo),
-                onPressed: _history.canUndo
+                onPressed: _history.canUndo || _pageUndo.isNotEmpty
                     ? () {
+                        if (_pageUndoApply()) return;
                         if (_applyUndo(page)) setState(() {});
                       }
                     : null,
@@ -1887,8 +1999,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               IconButton(
                 tooltip: 'やり直す',
                 icon: const Icon(Icons.redo),
-                onPressed: _history.canRedo
+                onPressed: _history.canRedo || _pageRedo.isNotEmpty
                     ? () {
+                        if (_pageRedoApply()) return;
                         if (_applyRedo(page)) setState(() {});
                       }
                     : null,
@@ -1981,6 +2094,58 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     value: 'bookmark',
                     child: Text('このページにしおり'),
                   ),
+                  const PopupMenuItem(
+                    value: 'displayMode',
+                    child: Text('表示モード'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'layers',
+                    child: Text('レイヤー・解答履歴'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'smartEraser',
+                    child: Text('スマート消しゴム'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'smartMargin',
+                    child: Text('スマート余白・部分拡張'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'partialTemplate',
+                    child: Text('部分テンプレート'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'customPaper',
+                    child: Text('カスタム用紙メーカー'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'problems',
+                    child: Text('問題・復習を開く'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'registerProblem',
+                    child: Text('問題として登録'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'clipProblem',
+                    child: Text('PDFを切り抜いて問題登録'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'pdfEdit',
+                    child: Text('PDF編集（色・分割・紐付け）'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'addObject',
+                    child: Text('動的オブジェクトを追加'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'advancedEdit',
+                    child: Text('高度な編集（対称・ベジェ・吸着）'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'operability',
+                    child: Text('操作性（プリセット・位置・リプレイ）'),
+                  ),
                 ],
               ),
             ],
@@ -1991,486 +2156,528 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 await _insertImageFile(f.path);
               }
             },
-            child: Column(
+            child: Stack(
               children: [
-                if (!widget.embedded && EditorScreen.openTabs.length > 1)
-                  _tabBar(),
-                _toolbar(wide),
-                if (page.isManuscript) _manuscriptBar(note, page),
-                if (_recording) _recordingBar(),
-                if (_selected.isNotEmpty) _selectionBar(),
-                if (_compassVisible) _compassBar(),
-                if (_protractorVisible) _protractorBar(),
-                if (_triangleVisible) _triangleBar(),
-                Expanded(
-                  child: Row(
-                    children: [
-                      if (_sidebarOpen) _sidebar(note),
-                      Expanded(
-                        child: LayoutBuilder(
-                          builder: (ctx, constraints) {
-                            _viewport = constraints.biggest;
-                            if (_fitPending) {
-                              WidgetsBinding.instance.addPostFrameCallback((_) {
-                                if (mounted) setState(_fit);
-                              });
-                            }
-                            return ClipRect(
-                              child: Container(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors:
-                                        Theme.of(context).brightness ==
-                                            Brightness.dark
-                                        ? const [
-                                            Color(0xFF1C1E24),
-                                            Color(0xFF14161C),
-                                          ]
-                                        : [
-                                            Theme.of(context)
-                                                .colorScheme
-                                                .primaryContainer
-                                                .withValues(alpha: 0.55),
-                                            Theme.of(context)
-                                                .scaffoldBackgroundColor,
-                                            Theme.of(context)
-                                                .colorScheme
-                                                .tertiaryContainer
-                                                .withValues(alpha: 0.45),
-                                          ],
-                                  ),
-                                ),
-                                child: MouseRegion(
-                                  // Hide the OS pointer where the circle is the
-                                  // pointer, so the two never disagree.
-                                  cursor:
-                                      _tool == Tool.pen ||
-                                          _tool == Tool.shape ||
-                                          _tool == Tool.laser ||
-                                          _tool == Tool.eraser ||
-                                          _tool == Tool.strokeEraser
-                                      ? SystemMouseCursors.none
-                                      : SystemMouseCursors.basic,
-                                  onExit: (_) => _hover.value = null,
-                                  child: Listener(
-                                    behavior: HitTestBehavior.opaque,
-                                    onPointerDown: _onDown,
-                                    onPointerMove: _onMove,
-                                    onPointerUp: _onUp,
-                                    onPointerCancel: _onUp,
-                                    onPointerHover: _updateHover,
-                                    onPointerSignal: (e) {
-                                      if (e is PointerScrollEvent) {
-                                        final factor = e.scrollDelta.dy < 0
-                                            ? 1.1
-                                            : 0.9;
-                                        setState(() {
-                                          final before =
-                                              (e.localPosition - _offset) /
-                                              _scale;
-                                          _scale = (_scale * factor).clamp(
-                                            0.1,
-                                            6.0,
-                                          );
-                                          _offset =
-                                              e.localPosition - before * _scale;
-                                        });
-                                      }
-                                    },
-                                    child: Stack(
-                                      children: [
-                                        Positioned(
-                                          left: _offset.dx,
-                                          top: _offset.dy,
-                                          width: page.canvasWidth * _scale,
-                                          height: page.canvasHeight * _scale,
-                                          child: Transform.scale(
-                                            scale: _scale,
-                                            alignment: Alignment.topLeft,
-                                            child: OverflowBox(
-                                              alignment: Alignment.topLeft,
-                                              minWidth: page.canvasWidth,
-                                              maxWidth: page.canvasWidth,
-                                              minHeight: page.canvasHeight,
-                                              maxHeight: page.canvasHeight,
-                                              child: SizedBox(
-                                                width: page.canvasWidth,
-                                                height: page.canvasHeight,
-                                                child: Stack(
-                                                  children: [
-                                                    Positioned.fill(
-                                                      child: DecoratedBox(
-                                                        decoration: BoxDecoration(
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                10 / _scale,
-                                                              ),
-                                                          boxShadow: [
-                                                            BoxShadow(
-                                                              color: Colors
-                                                                  .black
-                                                                  .withValues(
-                                                                    alpha: 0.22,
+                Column(
+                  children: [
+                    if (!widget.embedded && EditorScreen.openTabs.length > 1)
+                      _tabBar(),
+                    if (_displayMode != 'focus') _toolbar(wide),
+                    if (page.isManuscript) _manuscriptBar(note, page),
+                    if (_recording) _recordingBar(),
+                    if (_selected.isNotEmpty) _selectionBar(),
+                    if (_compassVisible) _compassBar(),
+                    if (_protractorVisible) _protractorBar(),
+                    if (_triangleVisible) _triangleBar(),
+                    Expanded(
+                      child: Row(
+                        children: [
+                          if (_sidebarOpen) _sidebar(note),
+                          Expanded(
+                            child: LayoutBuilder(
+                              builder: (ctx, constraints) {
+                                _viewport = constraints.biggest;
+                                if (_fitPending) {
+                                  WidgetsBinding.instance.addPostFrameCallback((
+                                    _,
+                                  ) {
+                                    if (mounted) setState(_fit);
+                                  });
+                                }
+                                return ClipRect(
+                                  child: Container(
+                                    decoration: BoxDecoration(
+                                      gradient: LinearGradient(
+                                        begin: Alignment.topLeft,
+                                        end: Alignment.bottomRight,
+                                        colors:
+                                            Theme.of(context).brightness ==
+                                                Brightness.dark
+                                            ? const [
+                                                Color(0xFF1C1E24),
+                                                Color(0xFF14161C),
+                                              ]
+                                            : [
+                                                Theme.of(context)
+                                                    .colorScheme
+                                                    .primaryContainer
+                                                    .withValues(alpha: 0.55),
+                                                Theme.of(context)
+                                                    .scaffoldBackgroundColor,
+                                                Theme.of(context)
+                                                    .colorScheme
+                                                    .tertiaryContainer
+                                                    .withValues(alpha: 0.45),
+                                              ],
+                                      ),
+                                    ),
+                                    child: MouseRegion(
+                                      // Hide the OS pointer where the circle is the
+                                      // pointer, so the two never disagree.
+                                      cursor:
+                                          _tool == Tool.pen ||
+                                              _tool == Tool.shape ||
+                                              _tool == Tool.laser ||
+                                              _tool == Tool.eraser ||
+                                              _tool == Tool.strokeEraser
+                                          ? SystemMouseCursors.none
+                                          : SystemMouseCursors.basic,
+                                      onExit: (_) => _hover.value = null,
+                                      child: Listener(
+                                        behavior: HitTestBehavior.opaque,
+                                        onPointerDown: _onDown,
+                                        onPointerMove: _onMove,
+                                        onPointerUp: _onUp,
+                                        onPointerCancel: _onUp,
+                                        onPointerHover: _updateHover,
+                                        onPointerSignal: (e) {
+                                          if (e is PointerScrollEvent) {
+                                            final factor = e.scrollDelta.dy < 0
+                                                ? 1.1
+                                                : 0.9;
+                                            setState(() {
+                                              final before =
+                                                  (e.localPosition - _offset) /
+                                                  _scale;
+                                              _scale = (_scale * factor).clamp(
+                                                0.1,
+                                                6.0,
+                                              );
+                                              _offset =
+                                                  e.localPosition -
+                                                  before * _scale;
+                                            });
+                                          }
+                                        },
+                                        child: Stack(
+                                          children: [
+                                            Positioned(
+                                              left: _offset.dx,
+                                              top: _offset.dy,
+                                              width: page.canvasWidth * _scale,
+                                              height:
+                                                  page.canvasHeight * _scale,
+                                              child: Transform.scale(
+                                                scale: _scale,
+                                                alignment: Alignment.topLeft,
+                                                child: OverflowBox(
+                                                  alignment: Alignment.topLeft,
+                                                  minWidth: page.canvasWidth,
+                                                  maxWidth: page.canvasWidth,
+                                                  minHeight: page.canvasHeight,
+                                                  maxHeight: page.canvasHeight,
+                                                  child: SizedBox(
+                                                    width: page.canvasWidth,
+                                                    height: page.canvasHeight,
+                                                    child: Stack(
+                                                      children: [
+                                                        Positioned.fill(
+                                                          child: DecoratedBox(
+                                                            decoration: BoxDecoration(
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    10 / _scale,
                                                                   ),
-                                                              blurRadius:
-                                                                  28 / _scale,
-                                                              offset: Offset(
-                                                                0,
-                                                                8 / _scale,
-                                                              ),
+                                                              boxShadow: [
+                                                                BoxShadow(
+                                                                  color: Colors
+                                                                      .black
+                                                                      .withValues(
+                                                                        alpha:
+                                                                            0.22,
+                                                                      ),
+                                                                  blurRadius:
+                                                                      28 /
+                                                                      _scale,
+                                                                  offset: Offset(
+                                                                    0,
+                                                                    8 / _scale,
+                                                                  ),
+                                                                ),
+                                                              ],
                                                             ),
-                                                          ],
-                                                        ),
-                                                        child: ClipRRect(
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                10 / _scale,
-                                                              ),
-                                                          child: _pageSurface(
-                                                            page,
+                                                            child: ClipRRect(
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    10 / _scale,
+                                                                  ),
+                                                              child:
+                                                                  _pageSurface(
+                                                                    page,
+                                                                  ),
+                                                            ),
                                                           ),
                                                         ),
-                                                      ),
-                                                    ),
-                                                    for (final img
-                                                        in page.images)
-                                                      Positioned(
-                                                        left: img.x,
-                                                        top: img.y,
-                                                        width: img.width,
-                                                        height: img.height,
-                                                        child: GestureDetector(
-                                                          onPanUpdate:
-                                                              _tool == Tool.pan
-                                                              ? (d) {
-                                                                  img.x += d
-                                                                      .delta
-                                                                      .dx;
-                                                                  img.y += d
-                                                                      .delta
-                                                                      .dy;
-                                                                  _tick.value++;
-                                                                }
-                                                              : null,
-                                                          onPanEnd: (_) =>
-                                                              _changed(),
-                                                          onLongPress: () =>
-                                                              _imageMenu(img),
-                                                          child: Opacity(
-                                                            opacity:
-                                                                img.opacity,
-                                                            child: Transform.rotate(
-                                                              angle:
-                                                                  img.rotation,
-                                                              child: ClipRect(
-                                                                child: Align(
-                                                                  alignment: Alignment(
-                                                                    -1 +
-                                                                        2 *
-                                                                            img.cropLeft /
-                                                                            (1 - img.cropLeft - img.cropRight).clamp(
-                                                                              0.05,
-                                                                              1,
-                                                                            ),
-                                                                    -1 +
-                                                                        2 *
-                                                                            img.cropTop /
-                                                                            (1 - img.cropTop - img.cropBottom).clamp(
-                                                                              0.05,
-                                                                              1,
-                                                                            ),
+                                                        for (final img in page.images.where(
+                                                          (im) =>
+                                                              page.layerVisible(
+                                                                page.layerIdForImage(
+                                                                  im,
+                                                                ),
+                                                              ) &&
+                                                              !_hiddenLayerKinds
+                                                                  .contains(
+                                                                    page
+                                                                        .layerById(
+                                                                          page.layerIdForImage(
+                                                                            im,
+                                                                          ),
+                                                                        )
+                                                                        ?.kind,
                                                                   ),
-                                                                  widthFactor:
-                                                                      (1 -
-                                                                              img.cropLeft -
-                                                                              img.cropRight)
-                                                                          .clamp(
-                                                                            0.05,
-                                                                            1,
-                                                                          ),
-                                                                  heightFactor:
-                                                                      (1 -
-                                                                              img.cropTop -
-                                                                              img.cropBottom)
-                                                                          .clamp(
-                                                                            0.05,
-                                                                            1,
-                                                                          ),
-                                                                  child: Image.file(
-                                                                    File(
-                                                                      img.path,
+                                                        ))
+                                                          Positioned(
+                                                            left: img.x,
+                                                            top: img.y,
+                                                            width: img.width,
+                                                            height: img.height,
+                                                            child: GestureDetector(
+                                                              onPanUpdate:
+                                                                  _tool ==
+                                                                      Tool.pan
+                                                                  ? (d) {
+                                                                      img.x += d
+                                                                          .delta
+                                                                          .dx;
+                                                                      img.y += d
+                                                                          .delta
+                                                                          .dy;
+                                                                      _tick
+                                                                          .value++;
+                                                                    }
+                                                                  : null,
+                                                              onPanEnd: (_) =>
+                                                                  _changed(),
+                                                              onLongPress: () =>
+                                                                  _imageMenu(
+                                                                    img,
+                                                                  ),
+                                                              child: Opacity(
+                                                                opacity:
+                                                                    img.opacity *
+                                                                    page.layerOpacity(
+                                                                      page.layerIdForImage(
+                                                                        img,
+                                                                      ),
                                                                     ),
-                                                                    fit: BoxFit
-                                                                        .cover,
+                                                                child: Transform.rotate(
+                                                                  angle: img
+                                                                      .rotation,
+                                                                  child: ClipRect(
+                                                                    child: Align(
+                                                                      alignment: Alignment(
+                                                                        -1 +
+                                                                            2 *
+                                                                                img.cropLeft /
+                                                                                (1 - img.cropLeft - img.cropRight).clamp(0.05, 1),
+                                                                        -1 +
+                                                                            2 *
+                                                                                img.cropTop /
+                                                                                (1 - img.cropTop - img.cropBottom).clamp(0.05, 1),
+                                                                      ),
+                                                                      widthFactor:
+                                                                          (1 - img.cropLeft - img.cropRight).clamp(
+                                                                            0.05,
+                                                                            1,
+                                                                          ),
+                                                                      heightFactor:
+                                                                          (1 - img.cropTop - img.cropBottom).clamp(
+                                                                            0.05,
+                                                                            1,
+                                                                          ),
+                                                                      child:
+                                                                          _adjustedImage(
+                                                                            img,
+                                                                          ),
+                                                                    ),
                                                                   ),
                                                                 ),
                                                               ),
                                                             ),
                                                           ),
-                                                        ),
-                                                      ),
-                                                  ],
+                                                        for (final o
+                                                            in page.objects)
+                                                          _dynamicObjectWidget(
+                                                            o,
+                                                          ),
+                                                      ],
+                                                    ),
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        // Live ink layer: same transform as
-                                        // the page, repainted alone on
-                                        // pointer moves.
-                                        Positioned(
-                                          left: _offset.dx,
-                                          top: _offset.dy,
-                                          width: page.canvasWidth * _scale,
-                                          height: page.canvasHeight * _scale,
-                                          child: Transform.scale(
-                                            scale: _scale,
-                                            alignment: Alignment.topLeft,
-                                            child: OverflowBox(
-                                              alignment: Alignment.topLeft,
-                                              minWidth: page.canvasWidth,
-                                              maxWidth: page.canvasWidth,
-                                              minHeight: page.canvasHeight,
-                                              maxHeight: page.canvasHeight,
-                                              child: SizedBox(
-                                                width: page.canvasWidth,
-                                                height: page.canvasHeight,
-                                                child: IgnorePointer(
-                                                  child: ValueListenableBuilder<int>(
-                                                    valueListenable: _liveTick,
-                                                    builder: (ctx, _, _) =>
-                                                        CustomPaint(
-                                                          painter:
-                                                              LiveInkPainter(
+                                            // Live ink layer: same transform as
+                                            // the page, repainted alone on
+                                            // pointer moves.
+                                            Positioned(
+                                              left: _offset.dx,
+                                              top: _offset.dy,
+                                              width: page.canvasWidth * _scale,
+                                              height:
+                                                  page.canvasHeight * _scale,
+                                              child: Transform.scale(
+                                                scale: _scale,
+                                                alignment: Alignment.topLeft,
+                                                child: OverflowBox(
+                                                  alignment: Alignment.topLeft,
+                                                  minWidth: page.canvasWidth,
+                                                  maxWidth: page.canvasWidth,
+                                                  minHeight: page.canvasHeight,
+                                                  maxHeight: page.canvasHeight,
+                                                  child: SizedBox(
+                                                    width: page.canvasWidth,
+                                                    height: page.canvasHeight,
+                                                    child: IgnorePointer(
+                                                      child: ValueListenableBuilder<int>(
+                                                        valueListenable:
+                                                            _liveTick,
+                                                        builder: (ctx, _, _) =>
+                                                            CustomPaint(
+                                                              painter: LiveInkPainter(
                                                                 liveStroke:
                                                                     _liveStroke,
                                                                 lassoPolygon:
                                                                     _lasso,
                                                               ),
-                                                          size: Size.infinite,
-                                                        ),
+                                                              size:
+                                                                  Size.infinite,
+                                                            ),
+                                                      ),
+                                                    ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                        ),
-                                        // Positioned.fill: a bare non-positioned
-                                        // child would shrink the Stack and kill
-                                        // hit testing for the whole canvas.
-                                        Positioned.fill(
-                                          child: IgnorePointer(
-                                            child: ValueListenableBuilder<Offset?>(
-                                              valueListenable: _hover,
-                                              builder: (ctx, hover, _) {
-                                                final showCircle =
-                                                    hover != null &&
-                                                    (_tool == Tool.pen ||
-                                                        _tool == Tool.shape ||
-                                                        _tool == Tool.laser ||
+                                            // Positioned.fill: a bare non-positioned
+                                            // child would shrink the Stack and kill
+                                            // hit testing for the whole canvas.
+                                            Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: ValueListenableBuilder<Offset?>(
+                                                  valueListenable: _hover,
+                                                  builder: (ctx, hover, _) {
+                                                    final showCircle =
+                                                        hover != null &&
+                                                        (_tool == Tool.pen ||
+                                                            _tool ==
+                                                                Tool.shape ||
+                                                            _tool ==
+                                                                Tool.laser ||
+                                                            _tool ==
+                                                                Tool.eraser ||
+                                                            _tool ==
+                                                                Tool.strokeEraser);
+                                                    if (!showCircle) {
+                                                      return const SizedBox.expand();
+                                                    }
+                                                    // While ruler-snapped the line is
+                                                    // drawn on the ruler edge, so the
+                                                    // circle sits there too.
+                                                    final center = _rulerSnapped
+                                                        ? _ruler
+                                                              .projectOntoEdge(
+                                                                hover,
+                                                              )
+                                                        : hover;
+                                                    final diameter =
                                                         _tool == Tool.eraser ||
-                                                        _tool ==
-                                                            Tool.strokeEraser);
-                                                if (!showCircle) {
-                                                  return const SizedBox.expand();
-                                                }
-                                                // While ruler-snapped the line is
-                                                // drawn on the ruler edge, so the
-                                                // circle sits there too.
-                                                final center = _rulerSnapped
-                                                    ? _ruler.projectOntoEdge(
-                                                        hover,
-                                                      )
-                                                    : hover;
-                                                final diameter =
-                                                    _tool == Tool.eraser ||
-                                                        _tool ==
-                                                            Tool.strokeEraser
-                                                    ? eraserCircleDiameter(
-                                                        _eraserRadius,
-                                                      )
-                                                    : penCircleDiameter(
-                                                        pen: _pen,
-                                                        width: _width,
-                                                        pressure:
-                                                            _hoverPressure,
-                                                        scale: _scale,
-                                                      );
-                                                final d = diameter < 2
-                                                    ? 2.0
-                                                    : diameter;
-                                                return Stack(
-                                                  children: [
-                                                    Positioned(
-                                                      left: center.dx - d / 2,
-                                                      top: center.dy - d / 2,
-                                                      child: Container(
-                                                        width: d,
-                                                        height: d,
-                                                        decoration: BoxDecoration(
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          border: Border.all(
-                                                            color: const Color(
-                                                              0xFF4C7DD9,
-                                                            ),
-                                                            width: 1.5,
-                                                          ),
-                                                        ),
-                                                        child: Center(
+                                                            _tool ==
+                                                                Tool.strokeEraser
+                                                        ? eraserCircleDiameter(
+                                                            _eraserRadius,
+                                                          )
+                                                        : penCircleDiameter(
+                                                            pen: _pen,
+                                                            width: _width,
+                                                            pressure:
+                                                                _hoverPressure,
+                                                            scale: _scale,
+                                                          );
+                                                    final d = diameter < 2
+                                                        ? 2.0
+                                                        : diameter;
+                                                    return Stack(
+                                                      children: [
+                                                        Positioned(
+                                                          left:
+                                                              center.dx - d / 2,
+                                                          top:
+                                                              center.dy - d / 2,
                                                           child: Container(
-                                                            width: 2,
-                                                            height: 2,
-                                                            decoration:
-                                                                const BoxDecoration(
+                                                            width: d,
+                                                            height: d,
+                                                            decoration: BoxDecoration(
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                              border: Border.all(
+                                                                color:
+                                                                    const Color(
+                                                                      0xFF4C7DD9,
+                                                                    ),
+                                                                width: 1.5,
+                                                              ),
+                                                            ),
+                                                            child: Center(
+                                                              child: Container(
+                                                                width: 2,
+                                                                height: 2,
+                                                                decoration: const BoxDecoration(
                                                                   shape: BoxShape
                                                                       .circle,
                                                                   color: Color(
                                                                     0xFF4C7DD9,
                                                                   ),
                                                                 ),
+                                                              ),
+                                                            ),
                                                           ),
                                                         ),
+                                                      ],
+                                                    );
+                                                  },
+                                                ),
+                                              ),
+                                            ),
+                                            if (_rulerVisible)
+                                              Positioned.fill(
+                                                child: IgnorePointer(
+                                                  child: CustomPaint(
+                                                    painter: RulerPainter(
+                                                      _ruler,
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .primary,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (_compassVisible)
+                                              Positioned.fill(
+                                                child: IgnorePointer(
+                                                  child: CustomPaint(
+                                                    painter: CompassPainter(
+                                                      _compass,
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .primary,
+                                                      radiusLabel: formatCm(
+                                                        _compassRadius / _scale,
                                                       ),
                                                     ),
-                                                  ],
-                                                );
-                                              },
-                                            ),
-                                          ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (_protractorVisible)
+                                              Positioned.fill(
+                                                child: IgnorePointer(
+                                                  child: CustomPaint(
+                                                    painter: ProtractorPainter(
+                                                      _protractor,
+                                                      Theme.of(context)
+                                                          .colorScheme
+                                                          .primary,
+                                                      targetDeg:
+                                                          _protractorTarget,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (_triangleVisible)
+                                              Positioned.fill(
+                                                child: IgnorePointer(
+                                                  child: CustomPaint(
+                                                    painter:
+                                                        TriangleRulerPainter(
+                                                          _triangleRuler,
+                                                          Theme.of(context)
+                                                              .colorScheme
+                                                              .primary,
+                                                        ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (_holdLabel != null)
+                                              Positioned(
+                                                left: 12,
+                                                bottom: 12,
+                                                child: Chip(
+                                                  avatar: const Icon(
+                                                    Icons.auto_fix_high,
+                                                    size: 16,
+                                                  ),
+                                                  label: Text(
+                                                    '$_holdLabelに補正しました',
+                                                  ),
+                                                ),
+                                              ),
+                                            if (_zoomVisible)
+                                              Positioned(
+                                                left:
+                                                    _offset.dx +
+                                                    _zoomRect.left * _scale,
+                                                top:
+                                                    _offset.dy +
+                                                    _zoomRect.top * _scale,
+                                                width: _zoomRect.width * _scale,
+                                                height:
+                                                    _zoomRect.height * _scale,
+                                                child: IgnorePointer(
+                                                  child: Container(
+                                                    decoration: BoxDecoration(
+                                                      border: Border.all(
+                                                        color: Theme.of(context)
+                                                            .colorScheme
+                                                            .primary,
+                                                        width: 2,
+                                                      ),
+                                                      color: Theme.of(context)
+                                                          .colorScheme
+                                                          .primary
+                                                          .withValues(
+                                                            alpha: 0.06,
+                                                          ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ),
+                                            if (note.isInfinite) _minimap(note),
+                                            if (_redSheet)
+                                              Positioned(
+                                                left: 12,
+                                                top: 12,
+                                                child: Chip(
+                                                  avatar: const Icon(
+                                                    Icons.visibility_off,
+                                                    size: 16,
+                                                  ),
+                                                  label: const Text(
+                                                    '赤シート中：赤文字をタップで表示',
+                                                  ),
+                                                  deleteIcon: const Icon(
+                                                    Icons.refresh,
+                                                    size: 16,
+                                                  ),
+                                                  onDeleted: () =>
+                                                      setState(_revealed.clear),
+                                                ),
+                                              ),
+                                          ],
                                         ),
-                                        if (_rulerVisible)
-                                          Positioned.fill(
-                                            child: IgnorePointer(
-                                              child: CustomPaint(
-                                                painter: RulerPainter(
-                                                  _ruler,
-                                                  Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (_compassVisible)
-                                          Positioned.fill(
-                                            child: IgnorePointer(
-                                              child: CustomPaint(
-                                                painter: CompassPainter(
-                                                  _compass,
-                                                  Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                  radiusLabel: formatCm(
-                                                    _compassRadius / _scale,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (_protractorVisible)
-                                          Positioned.fill(
-                                            child: IgnorePointer(
-                                              child: CustomPaint(
-                                                painter: ProtractorPainter(
-                                                  _protractor,
-                                                  Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                  targetDeg: _protractorTarget,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (_triangleVisible)
-                                          Positioned.fill(
-                                            child: IgnorePointer(
-                                              child: CustomPaint(
-                                                painter: TriangleRulerPainter(
-                                                  _triangleRuler,
-                                                  Theme.of(context)
-                                                      .colorScheme
-                                                      .primary,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (_holdLabel != null)
-                                          Positioned(
-                                            left: 12,
-                                            bottom: 12,
-                                            child: Chip(
-                                              avatar: const Icon(
-                                                Icons.auto_fix_high,
-                                                size: 16,
-                                              ),
-                                              label: Text('$_holdLabelに補正しました'),
-                                            ),
-                                          ),
-                                        if (_zoomVisible)
-                                          Positioned(
-                                            left:
-                                                _offset.dx +
-                                                _zoomRect.left * _scale,
-                                            top:
-                                                _offset.dy +
-                                                _zoomRect.top * _scale,
-                                            width: _zoomRect.width * _scale,
-                                            height: _zoomRect.height * _scale,
-                                            child: IgnorePointer(
-                                              child: Container(
-                                                decoration: BoxDecoration(
-                                                  border: Border.all(
-                                                    color: Theme.of(context)
-                                                        .colorScheme
-                                                        .primary,
-                                                    width: 2,
-                                                  ),
-                                                  color: Theme.of(context)
-                                                      .colorScheme
-                                                      .primary
-                                                      .withValues(alpha: 0.06),
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        if (note.isInfinite) _minimap(note),
-                                        if (_redSheet)
-                                          Positioned(
-                                            left: 12,
-                                            top: 12,
-                                            child: Chip(
-                                              avatar: const Icon(
-                                                Icons.visibility_off,
-                                                size: 16,
-                                              ),
-                                              label: const Text(
-                                                '赤シート中：赤文字をタップで表示',
-                                              ),
-                                              deleteIcon: const Icon(
-                                                Icons.refresh,
-                                                size: 16,
-                                              ),
-                                              onDeleted: () =>
-                                                  setState(_revealed.clear),
-                                            ),
-                                          ),
-                                      ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ),
-                            );
-                          },
-                        ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
                       ),
-                    ],
-                  ),
+                    ),
+                    if (_zoomVisible) _zoomWindow(note),
+                    if (!note.isInfinite) _pageBar(note),
+                  ],
                 ),
-                if (_zoomVisible) _zoomWindow(note),
-                if (!note.isInfinite) _pageBar(note),
+                _floatingToolbox(),
               ],
             ),
           ),
@@ -3247,6 +3454,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           revealedIds: _revealed,
           hideColorValue: hideColor,
           highlightedStrokeIds: _syncHighlighted,
+          hiddenLayerKinds: _hiddenLayerKinds,
+          dimLayerKinds: _dimLayerKinds,
+          compareStrokes: _compareAttemptId == null
+              ? const []
+              : page.answerAttempts
+                    .where((a) => a.id == _compareAttemptId)
+                    .expand((a) => a.strokes)
+                    .toList(),
         );
         if (page.isPdf) {
           return FutureBuilder<ui.Image?>(
@@ -4227,7 +4442,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         message: tip,
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
-          onTap: () => setState(() => _tool = t),
+          onTap: () => setState(() {
+            if ((t == Tool.eraser || t == Tool.strokeEraser) &&
+                _tool != Tool.eraser &&
+                _tool != Tool.strokeEraser) {
+              _toolBeforeEraser = _tool;
+            }
+            _tool = t;
+          }),
           onLongPress: onLongPress,
           child: AnimatedContainer(
             duration: const Duration(milliseconds: 180),
@@ -5149,6 +5371,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onPressed: () => _createCard(),
           ),
           IconButton(
+            tooltip: 'スマート操作',
+            icon: const Icon(Icons.auto_awesome_outlined),
+            onPressed: _smartLassoMenu,
+          ),
+          IconButton(
             tooltip: '選択解除',
             icon: const Icon(Icons.close),
             onPressed: () => setState(_selected.clear),
@@ -5480,6 +5707,35 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _insertMath();
       case 'record':
         await _toggleRecording();
+      case 'displayMode':
+        await _displayModeSheet();
+      case 'layers':
+        await _layersSheet();
+      case 'smartEraser':
+        await _smartEraserSheet();
+      case 'smartMargin':
+        await _smartMarginSheet();
+      case 'partialTemplate':
+        await _partialTemplateSheet();
+      case 'customPaper':
+        await _customPaperMaker();
+      case 'problems':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const ProblemScreen()),
+        );
+      case 'registerProblem':
+        await _registerProblemFromSelection();
+      case 'clipProblem':
+        await _clipProblemFromPdf();
+      case 'pdfEdit':
+        await _pdfEditSheet();
+      case 'addObject':
+        await _addObjectMenu();
+      case 'advancedEdit':
+        await _advancedEditSheet();
+      case 'operability':
+        await _operabilitySheet();
       case 'pencilkit':
         await Navigator.push(
           context,
@@ -6591,6 +6847,52 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       ),
                     ),
                     const Text('上下'),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const SizedBox(width: 64, child: Text('明るさ')),
+                    Expanded(
+                      child: Slider(
+                        value: img.brightness,
+                        min: -0.6,
+                        max: 0.6,
+                        onChanged: (v) => setLocal(() => img.brightness = v),
+                      ),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const SizedBox(width: 64, child: Text('コントラスト')),
+                    Expanded(
+                      child: Slider(
+                        value: img.contrast,
+                        min: 0.4,
+                        max: 2,
+                        onChanged: (v) => setLocal(() => img.contrast = v),
+                      ),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    FilterChip(
+                      label: const Text('白黒'),
+                      selected: img.grayscale,
+                      onSelected: (v) => setLocal(() => img.grayscale = v),
+                    ),
+                    FilterChip(
+                      label: const Text('色反転'),
+                      selected: img.invert,
+                      onSelected: (v) => setLocal(() => img.invert = v),
+                    ),
+                    FilterChip(
+                      label: const Text('背景透明化'),
+                      selected: img.transparentBg,
+                      onSelected: (v) => setLocal(() => img.transparentBg = v),
+                    ),
                   ],
                 ),
                 Row(

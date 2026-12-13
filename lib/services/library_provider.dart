@@ -42,6 +42,8 @@ class LibraryNotifier extends Notifier<Library?> {
       templates: lib.templates,
       alarms: lib.alarms,
       dayLabels: lib.dayLabels,
+      problems: lib.problems,
+      problemSets: lib.problemSets,
       settings: lib.settings,
     );
     _debounce?.cancel();

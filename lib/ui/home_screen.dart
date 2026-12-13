@@ -17,6 +17,7 @@ import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'recording_screen.dart';
 import 'flashcards_screen.dart';
+import 'problem_screen.dart';
 import 'lock_screen.dart';
 import 'new_note_screen.dart';
 import 'print_pdf_screen.dart';
@@ -61,6 +62,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       const RecordingScreen(),
       const ExamScreen(),
       const AnalyticsScreen(),
+      const ProblemScreen(),
       const ChatGptScreen(),
       ToolsScreen(onOpenTab: (i) => setState(() => _tab = i)),
       const SettingsScreen(),
@@ -126,6 +128,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           NavigationRailDestination(
                             icon: Icon(Icons.insights_outlined),
                             label: Text('分析'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.quiz_outlined),
+                            label: Text('問題・復習'),
                           ),
                           NavigationRailDestination(
                             icon: Icon(Icons.chat_bubble_outline),
@@ -202,6 +208,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 NavigationDestination(
                   icon: Icon(Icons.insights_outlined),
                   label: '分析',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.quiz_outlined),
+                  label: '問題',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.chat_bubble_outline),
