@@ -455,3 +455,35 @@ void _paintPencil(Canvas canvas, Stroke s, Color base) {
     }
   }
 }
+
+/// Apply the user's smoothing strength to a finished stroke.
+/// 0 = raw points (light thinning only), 1 = standard Chaikin,
+/// 2 = strong (double Chaikin + spike removal) for shaky lines.
+/// Pressure/timing of kept points is preserved.
+List<InkPoint> smoothStrokePoints(List<InkPoint> pts, double strength) {
+  if (pts.length < 3) return pts;
+  if (strength <= 0.05) return thinPoints(pts, minDistance: 0.35);
+  var out = thinPoints(pts, minDistance: strength > 1.4 ? 1.1 : 0.6);
+  if (strength > 1.4) out = _removeSpikes(out);
+  out = smoothPoints(out, iterations: strength > 1.4 ? 2 : 1);
+  return out;
+}
+
+/// Drop single-point spikes (a point far from the midpoint of its
+/// neighbours), a common stylus glitch.
+List<InkPoint> _removeSpikes(List<InkPoint> pts) {
+  if (pts.length < 3) return pts;
+  final out = <InkPoint>[pts.first];
+  for (var i = 1; i < pts.length - 1; i++) {
+    final midX = (pts[i - 1].x + pts[i + 1].x) / 2;
+    final midY = (pts[i - 1].y + pts[i + 1].y) / 2;
+    final dev = math.sqrt(
+      math.pow(pts[i].x - midX, 2) + math.pow(pts[i].y - midY, 2),
+    );
+    final span = pts[i - 1].distanceTo(pts[i + 1]);
+    if (dev > math.max(7, span * 0.42)) continue;
+    out.add(pts[i]);
+  }
+  out.add(pts.last);
+  return out;
+}

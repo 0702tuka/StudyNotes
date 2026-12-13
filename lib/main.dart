@@ -4,7 +4,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import 'services/library_provider.dart';
 import 'ui/alarm_watcher.dart';
-import 'ui/home_screen.dart';
+import 'ui/workspace.dart';
 import 'ui/lock_screen.dart';
 import 'ui/theme.dart';
 
@@ -56,7 +56,7 @@ class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
         navigatorKey: _navigatorKey,
         child: _unlocked == false
             ? LockScreen(onUnlocked: () => setState(() => _unlocked = true))
-            : const HomeScreen(),
+            : const WorkspaceScreen(),
       ),
     );
   }

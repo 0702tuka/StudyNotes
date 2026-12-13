@@ -285,7 +285,12 @@ class SettingsScreen extends ConsumerWidget {
             trailing: DropdownButton<PaperTemplate>(
               value: s.defaultPaper,
               items: PaperTemplate.values
-                  .map((p) => DropdownMenuItem(value: p, child: Text(p.label)))
+                  .map(
+                    (p) => DropdownMenuItem(
+                      value: p,
+                      child: Text('${p.category}：${p.label}'),
+                    ),
+                  )
                   .toList(),
               onChanged: (v) {
                 if (v != null) update(() => s.defaultPaper = v);
@@ -410,9 +415,45 @@ class SettingsScreen extends ConsumerWidget {
           const _Header('描画'),
           SwitchListTile(
             title: const Text('図形の自動整形'),
-            subtitle: const Text('直線・四角形・楕円に近い手描きを整った図形に直します'),
+            subtitle: const Text('直線・円・三角形・四角形・星形・放物線などの手描きを整った図形に直します'),
             value: s.shapeSnapEnabled,
             onChanged: (v) => update(() => s.shapeSnapEnabled = v),
+          ),
+          SwitchListTile(
+            title: const Text('ペンを止めて図形に補正'),
+            subtitle: const Text('描き終わりにペン先を止めると、その場で図形に直します'),
+            value: s.shapeHoldSnapEnabled,
+            onChanged: s.shapeSnapEnabled
+                ? (v) => update(() => s.shapeHoldSnapEnabled = v)
+                : null,
+          ),
+          SwitchListTile(
+            title: const Text('図形をグリッドに吸着'),
+            subtitle: const Text('補正した図形の頂点を用紙の罫線間隔に合わせます'),
+            value: s.shapeGridSnapEnabled,
+            onChanged: s.shapeSnapEnabled
+                ? (v) => update(() => s.shapeGridSnapEnabled = v)
+                : null,
+          ),
+          ListTile(
+            title: const Text('手書き線の補正の強さ'),
+            subtitle: Text(
+              s.smoothingStrength <= 0.05
+                  ? 'なし（そのまま）'
+                  : s.smoothingStrength < 0.8
+                  ? '弱い'
+                  : s.smoothingStrength <= 1.4
+                  ? '標準'
+                  : '強い（震えをしっかり整える）',
+            ),
+          ),
+          Slider(
+            value: s.smoothingStrength,
+            min: 0,
+            max: 2,
+            divisions: 20,
+            label: s.smoothingStrength.toStringAsFixed(1),
+            onChanged: (v) => update(() => s.smoothingStrength = v),
           ),
           SwitchListTile(
             title: const Text('PencilKit描画（iPad）'),

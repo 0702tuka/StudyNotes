@@ -1,5 +1,9 @@
 import 'dart:math' as math;
 
+import '../manuscript/manuscript.dart';
+
+export '../manuscript/manuscript.dart';
+
 /// StudyNotes domain models. Pure Dart (no Flutter imports) so the ink engine
 /// and persistence layer can be unit-tested without a widget tree.
 
@@ -10,25 +14,91 @@ String newId() {
   return '$t$s';
 }
 
+/// Paper templates grouped by school subject. [category] drives the
+/// subject-folded picker; labels are shown in the UI.
 enum PaperTemplate {
-  blank('無地'),
-  lined('横罫線'),
-  grid('方眼'),
-  dots('ドット'),
-  cornell('コーネル式'),
-  manuscript('原稿用紙'),
-  english('英語罫線'),
-  staff('五線譜'),
-  coordinate('座標用紙'),
-  flashcard('単語帳'),
-  planner('学習計画表');
+  // 共通
+  blank('無地', '共通'),
+  lined('横罫線', '共通'),
+  verticalLines('縦罫線', '共通'),
+  grid('方眼', '共通'),
+  dots('ドット', '共通'),
+  cornell('コーネル式', '共通'),
+  splitLR('左右分割', '共通'),
+  // 数学
+  coordinate('座標平面', '数学'),
+  numberLine('数直線', '数学'),
+  arithmetic('筆算用紙', '数学'),
+  calculation('計算用紙', '数学'),
+  geometryGrid('幾何学用方眼', '数学'),
+  triangleGrid('三角方眼', '数学'),
+  polar('極座標', '数学'),
+  // 国語
+  manuscript('原稿用紙', '国語'),
+  kanjiPractice('漢字練習帳', '国語'),
+  verticalWriting('縦書き用紙', '国語'),
+  composition('作文用紙', '国語'),
+  classicalTranslation('古文・現代語訳用紙', '国語'),
+  // 英語
+  english('4線罫線', '英語'),
+  flashcard('単語帳', '英語'),
+  englishTranslation('英文・和訳用紙', '英語'),
+  englishGrammar('英文法ノート', '英語'),
+  // 理科
+  experiment('実験記録', '理科'),
+  observation('観察記録', '理科'),
+  graphPaper('グラフ用紙', '理科'),
+  chemistry('化学反応式記入用紙', '理科'),
+  // 地理
+  worldMap('世界白地図', '地理'),
+  japanMap('日本白地図', '地理'),
+  climograph('雨温図', '地理'),
+  statistics('統計記入用紙', '地理'),
+  // 歴史
+  timeline('年表', '歴史'),
+  compareTimeline('比較年表', '歴史'),
+  historyOrganize('出来事整理用紙', '歴史'),
+  // 音楽
+  staff('五線譜', '音楽'),
+  grandStaff('大譜表', '音楽'),
+  tabStaff('TAB譜', '音楽'),
+  chordSheet('コード記入用紙', '音楽'),
+  // 美術・技術
+  sketch('スケッチ用紙', '美術・技術'),
+  drafting('製図用紙', '美術・技術'),
+  perspective('透視図法ガイド', '美術・技術'),
+  isometric('アイソメトリック方眼', '美術・技術'),
+  // 学習管理
+  timetable('時間割', '学習管理'),
+  planner('学習計画表', '学習管理'),
+  testRange('テスト範囲', '学習管理'),
+  mistakeNote('間違いノート', '学習管理'),
+  checklist('チェックリスト', '学習管理');
 
-  const PaperTemplate(this.label);
+  const PaperTemplate(this.label, this.category);
   final String label;
+  final String category;
   static PaperTemplate fromName(String? n) => PaperTemplate.values.firstWhere(
     (e) => e.name == n,
     orElse: () => PaperTemplate.lined,
   );
+
+  /// Subject categories in display order.
+  static const categories = <String>[
+    '共通',
+    '数学',
+    '国語',
+    '英語',
+    '理科',
+    '地理',
+    '歴史',
+    '音楽',
+    '美術・技術',
+    '学習管理',
+  ];
+
+  static List<PaperTemplate> inCategory(String category) =>
+      values.where((e) => e.category == category).toList();
 }
 
 enum PenType {
@@ -446,6 +516,223 @@ class PenPreset {
   );
 }
 
+/// A complete, copyable paper configuration for one page. Used for the
+/// note default paper, copy/paste between pages, bulk changes and
+/// user-saved custom papers. Applying it never deletes ink/text/images;
+/// when the size changes the caller chooses keep-position or fit-scale.
+class PaperSettings {
+  PaperSettings({
+    this.paper = PaperTemplate.lined,
+    this.paperColorValue = 0xFFFFFFFF,
+    this.lineColorValue = 0xFFB9C8E8,
+    this.spacing = 32,
+    this.lineWidth = 1,
+    this.inset = 0,
+    this.width = 720,
+    this.height = 1018,
+    this.templateImagePath,
+    this.templatePdfPath,
+    this.manuscript,
+  });
+
+  PaperTemplate paper;
+  int paperColorValue;
+  int lineColorValue;
+  double spacing;
+
+  /// Ruling line thickness in points.
+  double lineWidth;
+
+  /// Blank margin kept around the ruling area, in points.
+  double inset;
+  double width;
+  double height;
+  String? templateImagePath;
+  String? templatePdfPath;
+
+  /// Manuscript-paper configuration (cells per line / total / mode),
+  /// carried so copy/paste, defaults and new pages inherit it.
+  ManuscriptSettings? manuscript;
+
+  factory PaperSettings.fromPage(NotePage p) => PaperSettings(
+    paper: p.isPdf ? p.marginPaper : p.paper,
+    paperColorValue: p.paperColorValue,
+    lineColorValue: p.lineColorValue,
+    spacing: p.spacing,
+    lineWidth: p.lineWidth,
+    inset: p.paperInset,
+    width: p.width,
+    height: p.height,
+    templateImagePath: p.templateImagePath,
+    templatePdfPath: p.templatePdfPath,
+    manuscript: p.manuscriptSettings?.copy(),
+  );
+
+  PaperSettings copy() => PaperSettings.fromJson(toJson());
+
+  /// Apply to [page]. PDF pages keep their material; only the margin
+  /// ruling and colors change. For plain pages, [fitContent] scales the
+  /// existing ink/text/images/masks to the new size; otherwise content
+  /// keeps its coordinates (page grows if needed so nothing is cut).
+  void applyTo(NotePage page, {bool fitContent = false}) {
+    page
+      ..spacing = spacing
+      ..lineWidth = lineWidth
+      ..paperInset = inset
+      ..paperColorValue = paperColorValue
+      ..lineColorValue = lineColorValue;
+    if (page.isPdf) {
+      page.marginPaper = paper;
+      return;
+    }
+    page.paper = paper;
+    page.templateImagePath = templateImagePath;
+    page.templatePdfPath = templatePdfPath;
+    if (paper == PaperTemplate.manuscript) {
+      page.manuscriptSettings =
+          manuscript?.copy() ?? page.manuscriptSettings ?? ManuscriptSettings();
+      page.manuscriptGroupId ??= newId();
+    }
+    if (width == page.width && height == page.height) return;
+    if (fitContent) {
+      final sx = width / page.width;
+      final sy = height / page.height;
+      final scaled = [
+        for (final st in page.strokes)
+          Stroke(
+            id: st.id,
+            pen: st.pen,
+            colorValue: st.colorValue,
+            width: st.width * (sx + sy) / 2,
+            shape: st.shape,
+            recordingId: st.recordingId,
+            recordingOffsetMs: st.recordingOffsetMs,
+            points: [
+              for (final pt in st.points)
+                InkPoint(
+                  pt.x * sx,
+                  pt.y * sy,
+                  pressure: pt.pressure,
+                  tilt: pt.tilt,
+                  t: pt.t,
+                ),
+            ],
+          ),
+      ];
+      page.strokes
+        ..clear()
+        ..addAll(scaled);
+      for (final t in page.texts) {
+        t.x *= sx;
+        t.y *= sy;
+        t.size *= (sx + sy) / 2;
+      }
+      for (final im in page.images) {
+        im.x *= sx;
+        im.y *= sy;
+        im.width *= sx;
+        im.height *= sy;
+      }
+      for (final m in page.masks) {
+        m.x *= sx;
+        m.y *= sy;
+        m.width *= sx;
+        m.height *= sy;
+      }
+      page.width = width;
+      page.height = height;
+    } else {
+      // Keep coordinates; never shrink below existing content.
+      var needW = width, needH = height;
+      for (final st in page.strokes) {
+        needW = math.max(needW, st.bounds.right + 20);
+        needH = math.max(needH, st.bounds.bottom + 20);
+      }
+      for (final t in page.texts) {
+        needW = math.max(needW, t.x + 120);
+        needH = math.max(needH, t.y + t.size * 2);
+      }
+      for (final im in page.images) {
+        needW = math.max(needW, im.x + im.width + 10);
+        needH = math.max(needH, im.y + im.height + 10);
+      }
+      page.width = needW;
+      page.height = needH;
+    }
+  }
+
+  /// A fresh blank page with these settings.
+  NotePage newPage() => NotePage(
+    width: width,
+    height: height,
+    paper: paper,
+    paperColorValue: paperColorValue,
+    lineColorValue: lineColorValue,
+    spacing: spacing,
+    lineWidth: lineWidth,
+    paperInset: inset,
+    templateImagePath: templateImagePath,
+    templatePdfPath: templatePdfPath,
+    manuscriptSettings: paper == PaperTemplate.manuscript
+        ? (manuscript?.copy() ?? ManuscriptSettings())
+        : manuscript?.copy(),
+    manuscriptGroupId: paper == PaperTemplate.manuscript ? newId() : null,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'paper': paper.name,
+    'paperColor': paperColorValue,
+    'lineColor': lineColorValue,
+    'spacing': spacing,
+    'lineWidth': lineWidth,
+    'inset': inset,
+    'w': width,
+    'h': height,
+    if (templateImagePath != null) 'tplImg': templateImagePath,
+    if (templatePdfPath != null) 'tplPdf': templatePdfPath,
+    if (manuscript != null) 'ms': manuscript!.toJson(),
+  };
+
+  factory PaperSettings.fromJson(Map<String, dynamic> j) => PaperSettings(
+    paper: PaperTemplate.fromName(j['paper'] as String?),
+    paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+    lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
+    spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
+    lineWidth: (j['lineWidth'] as num?)?.toDouble() ?? 1,
+    inset: (j['inset'] as num?)?.toDouble() ?? 0,
+    width: (j['w'] as num?)?.toDouble() ?? 720,
+    height: (j['h'] as num?)?.toDouble() ?? 1018,
+    templateImagePath: j['tplImg'] as String?,
+    templatePdfPath: j['tplPdf'] as String?,
+    manuscript: j['ms'] is Map
+        ? ManuscriptSettings.fromJson(Map<String, dynamic>.from(j['ms'] as Map))
+        : null,
+  );
+}
+
+/// A named paper configuration saved by the user (カスタム用紙).
+class SavedPaper {
+  SavedPaper({String? id, required this.name, required this.settings})
+    : id = id ?? newId();
+  final String id;
+  String name;
+  PaperSettings settings;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'settings': settings.toJson(),
+  };
+  factory SavedPaper.fromJson(Map<String, dynamic> j) => SavedPaper(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'カスタム用紙',
+    settings: j['settings'] is Map
+        ? PaperSettings.fromJson(
+            Map<String, dynamic>.from(j['settings'] as Map),
+          )
+        : PaperSettings(),
+  );
+}
+
 /// One notebook page. When [pdfPath] is set the page is a PDF page whose
 /// canvas is expanded by the four margins (StudyNotes's signature feature):
 /// the original PDF is never modified; margins + ink are stored separately
@@ -471,6 +758,8 @@ class NotePage {
     this.paperColorValue = 0xFFFFFFFF,
     this.lineColorValue = 0xFFB9C8E8,
     this.spacing = 32,
+    this.lineWidth = 1,
+    this.paperInset = 0,
     this.pdfPath,
     this.pdfPageIndex,
     this.pdfWidth,
@@ -488,6 +777,10 @@ class NotePage {
     this.pdfText = '',
     this.templateImagePath,
     this.templatePdfPath,
+    this.manuscriptSettings,
+    this.manuscriptText = '',
+    this.manuscriptGroupId,
+    this.manuscriptPageIndex = 0,
   }) : id = id ?? newId(),
        strokes = strokes ?? [],
        texts = texts ?? [],
@@ -503,6 +796,12 @@ class NotePage {
   int paperColorValue;
   int lineColorValue;
   double spacing;
+
+  /// Ruling line thickness in points.
+  double lineWidth;
+
+  /// Blank margin around the ruling area, in points.
+  double paperInset;
 
   final String? pdfPath;
   final int? pdfPageIndex;
@@ -525,6 +824,23 @@ class NotePage {
   /// Extracted PDF body text for this page (empty for plain paper pages).
   String pdfText;
 
+  /// Manuscript-paper (原稿用紙) data. Consecutive pages sharing a
+  /// [manuscriptGroupId] form one flowing composition: the full text
+  /// is stored on every page of the group (kept in sync by the editor)
+  /// so no single page deletion can lose it, and [manuscriptPageIndex]
+  /// is this sheet's position within the flow. Handwriting strokes on
+  /// the same page are untouched by text reflow.
+  ManuscriptSettings? manuscriptSettings;
+  String manuscriptText;
+  String? manuscriptGroupId;
+  int manuscriptPageIndex;
+
+  bool get isManuscript => !isPdf && paper == PaperTemplate.manuscript;
+
+  /// Effective manuscript settings (defaults for legacy pages).
+  ManuscriptSettings get manuscript =>
+      manuscriptSettings ?? ManuscriptSettings();
+
   bool get isPdf => pdfPath != null;
 
   /// Full expanded canvas size (PDF + margins, or plain paper).
@@ -543,6 +859,8 @@ class NotePage {
     'paperColor': paperColorValue,
     'lineColor': lineColorValue,
     'spacing': spacing,
+    if (lineWidth != 1) 'lineWidth': lineWidth,
+    if (paperInset != 0) 'paperInset': paperInset,
     if (pdfPath != null) 'pdfPath': pdfPath,
     if (pdfPageIndex != null) 'pdfPage': pdfPageIndex,
     if (pdfWidth != null) 'pdfW': pdfWidth,
@@ -560,6 +878,10 @@ class NotePage {
     if (templatePdfPath != null) 'tplPdf': templatePdfPath,
     'bookmarked': bookmarked,
     if (pdfText.isNotEmpty) 'pdfText': pdfText,
+    if (manuscriptSettings != null) 'ms': manuscriptSettings!.toJson(),
+    if (manuscriptText.isNotEmpty) 'msText': manuscriptText,
+    if (manuscriptGroupId != null) 'msGroup': manuscriptGroupId,
+    if (manuscriptPageIndex != 0) 'msIndex': manuscriptPageIndex,
   };
 
   factory NotePage.fromJson(Map<String, dynamic> j, {bool freshId = false}) =>
@@ -571,6 +893,8 @@ class NotePage {
         paperColorValue: (j['paperColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
         lineColorValue: (j['lineColor'] as num?)?.toInt() ?? 0xFFB9C8E8,
         spacing: (j['spacing'] as num?)?.toDouble() ?? 32,
+        lineWidth: (j['lineWidth'] as num?)?.toDouble() ?? 1,
+        paperInset: (j['paperInset'] as num?)?.toDouble() ?? 0,
         pdfPath: j['pdfPath'] as String?,
         pdfPageIndex: (j['pdfPage'] as num?)?.toInt(),
         pdfWidth: (j['pdfW'] as num?)?.toDouble(),
@@ -596,7 +920,43 @@ class NotePage {
         templatePdfPath: j['tplPdf'] as String?,
         bookmarked: j['bookmarked'] as bool? ?? false,
         pdfText: j['pdfText'] as String? ?? '',
+        manuscriptSettings: j['ms'] is Map
+            ? ManuscriptSettings.fromJson(
+                Map<String, dynamic>.from(j['ms'] as Map),
+              )
+            : null,
+        manuscriptText: j['msText'] as String? ?? '',
+        manuscriptGroupId: j['msGroup'] as String?,
+        manuscriptPageIndex: (j['msIndex'] as num?)?.toInt() ?? 0,
       );
+}
+
+/// A named viewpoint on an infinite canvas.
+class CanvasBookmark {
+  CanvasBookmark({
+    String? id,
+    required this.label,
+    this.x = 0,
+    this.y = 0,
+    this.scale = 1,
+  }) : id = id ?? newId();
+  final String id;
+  String label;
+  double x, y, scale;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'x': x,
+    'y': y,
+    'scale': scale,
+  };
+  factory CanvasBookmark.fromJson(Map<String, dynamic> j) => CanvasBookmark(
+    id: j['id'] as String?,
+    label: j['label'] as String? ?? 'ブックマーク',
+    x: (j['x'] as num?)?.toDouble() ?? 0,
+    y: (j['y'] as num?)?.toDouble() ?? 0,
+    scale: (j['scale'] as num?)?.toDouble() ?? 1,
+  );
 }
 
 class Note {
@@ -615,11 +975,16 @@ class Note {
     this.sourcePdfName,
     this.locked = false,
     this.coverStyle = 'pop',
+    this.defaultPaperSettings,
+    this.kind = 'page',
+    List<CanvasBookmark>? canvasBookmarks,
+    this.gridSnap = false,
   }) : id = id ?? newId(),
        tags = tags ?? [],
        createdAt = createdAt ?? DateTime.now(),
        updatedAt = updatedAt ?? DateTime.now(),
-       pages = pages ?? [NotePage()];
+       pages = pages ?? [NotePage()],
+       canvasBookmarks = canvasBookmarks ?? [];
 
   final String id;
   String title;
@@ -637,6 +1002,18 @@ class Note {
 
   /// Cover design preset id (pop/solid/gradient/dots/stripes/check).
   String coverStyle;
+
+  /// Paper used for newly added pages (null = copy previous page).
+  PaperSettings? defaultPaperSettings;
+
+  /// 'page' = page notebook, 'infinite' = infinite canvas (one page
+  /// whose coordinates extend in every direction).
+  String kind;
+  bool get isInfinite => kind == 'infinite';
+  final List<CanvasBookmark> canvasBookmarks;
+
+  /// Snap ink points to the grid on an infinite canvas.
+  bool gridSnap;
 
   bool get isPdfNote => pages.any((p) => p.isPdf);
   int get strokeCount => pages.fold(0, (a, p) => a + p.strokes.length);
@@ -671,6 +1048,12 @@ class Note {
     if (sourcePdfName != null) 'sourcePdfName': sourcePdfName,
     'locked': locked,
     'coverStyle': coverStyle,
+    if (defaultPaperSettings != null)
+      'defaultPaper': defaultPaperSettings!.toJson(),
+    if (kind != 'page') 'kind': kind,
+    if (canvasBookmarks.isNotEmpty)
+      'canvasBookmarks': canvasBookmarks.map((b) => b.toJson()).toList(),
+    if (gridSnap) 'gridSnap': true,
   };
 
   factory Note.fromJson(Map<String, dynamic> j) => Note(
@@ -690,6 +1073,18 @@ class Note {
     sourcePdfName: j['sourcePdfName'] as String?,
     locked: j['locked'] as bool? ?? false,
     coverStyle: j['coverStyle'] as String? ?? 'pop',
+    defaultPaperSettings: j['defaultPaper'] is Map
+        ? PaperSettings.fromJson(
+            Map<String, dynamic>.from(j['defaultPaper'] as Map),
+          )
+        : null,
+    kind: j['kind'] as String? ?? 'page',
+    canvasBookmarks: ((j['canvasBookmarks'] as List?) ?? [])
+        .map(
+          (e) => CanvasBookmark.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList(),
+    gridSnap: j['gridSnap'] as bool? ?? false,
   );
 }
 
@@ -861,6 +1256,9 @@ class AppSettings {
     this.lockEnabled = false,
     this.lockPinHash = '',
     this.shapeSnapEnabled = true,
+    this.shapeHoldSnapEnabled = true,
+    this.shapeGridSnapEnabled = false,
+    this.smoothingStrength = 1.0,
     this.pencilKitEnabled = false,
     this.biometricUnlockEnabled = false,
     this.syncEnabled = false,
@@ -874,7 +1272,19 @@ class AppSettings {
     this.alarmSoundId = 'chime',
     List<PenPreset>? penPresets,
     this.redSheetColor = 0xFFE05252,
-  }) : keptPenColors = keptPenColors ?? [...defaultKeptPenColors],
+    List<String>? favoritePapers,
+    List<String>? recentPapers,
+    List<SavedPaper>? savedPapers,
+    List<String>? favoriteTools,
+    List<String>? recentTools,
+    this.workspaceSession,
+    this.leftHanded = false,
+  }) : favoritePapers = favoritePapers ?? [],
+       recentPapers = recentPapers ?? [],
+       savedPapers = savedPapers ?? [],
+       favoriteTools = favoriteTools ?? [],
+       recentTools = recentTools ?? [],
+       keptPenColors = keptPenColors ?? [...defaultKeptPenColors],
        penPresets = penPresets ?? [];
   bool darkMode;
 
@@ -895,6 +1305,15 @@ class AppSettings {
 
   /// Snap hand-drawn lines/rectangles/ellipses to clean shapes.
   bool shapeSnapEnabled;
+
+  /// Hold the pen still at the end of a stroke to snap it to a shape.
+  bool shapeHoldSnapEnabled;
+
+  /// Snap recognized shape vertices to the paper grid spacing.
+  bool shapeGridSnapEnabled;
+
+  /// Handwriting smoothing strength 0 (raw) .. 2 (strong). Default 1.
+  double smoothingStrength;
 
   /// Prefer PencilKit rendering on iPad (off by default).
   bool pencilKitEnabled;
@@ -928,6 +1347,38 @@ class AppSettings {
   /// whose hue is close to this color are hidden.
   int redSheetColor;
 
+  /// Favorite / recently used paper template names (picker shortcuts).
+  List<String> favoritePapers;
+  List<String> recentPapers;
+
+  /// User-saved custom paper configurations.
+  List<SavedPaper> savedPapers;
+
+  /// Favorite / recently used tool ids (tools tab shortcuts).
+  List<String> favoriteTools;
+  List<String> recentTools;
+
+  /// Serialized workspace (tabs / split layout) for session restore.
+  String? workspaceSession;
+
+  /// Zoom writing window controls on the left for left-handed users.
+  bool leftHanded;
+
+  /// Record a paper template as recently used (most recent first).
+  void touchRecentPaper(PaperTemplate paper) {
+    recentPapers.remove(paper.name);
+    recentPapers.insert(0, paper.name);
+    if (recentPapers.length > 12) {
+      recentPapers = recentPapers.sublist(0, 12);
+    }
+  }
+
+  void touchRecentTool(String toolId) {
+    recentTools.remove(toolId);
+    recentTools.insert(0, toolId);
+    if (recentTools.length > 12) recentTools = recentTools.sublist(0, 12);
+  }
+
   Map<String, dynamic> toJson() => {
     'darkMode': darkMode,
     'fingerDraws': fingerDraws,
@@ -942,6 +1393,9 @@ class AppSettings {
     'lockEnabled': lockEnabled,
     'lockPinHash': lockPinHash,
     'shapeSnapEnabled': shapeSnapEnabled,
+    'shapeHoldSnapEnabled': shapeHoldSnapEnabled,
+    'shapeGridSnapEnabled': shapeGridSnapEnabled,
+    'smoothingStrength': smoothingStrength,
     'pencilKitEnabled': pencilKitEnabled,
     'biometricUnlockEnabled': biometricUnlockEnabled,
     'syncEnabled': syncEnabled,
@@ -955,6 +1409,13 @@ class AppSettings {
     'alarmSoundId': alarmSoundId,
     'penPresets': penPresets.map((p) => p.toJson()).toList(),
     'redSheetColor': redSheetColor,
+    'favoritePapers': favoritePapers,
+    'recentPapers': recentPapers,
+    'savedPapers': savedPapers.map((p) => p.toJson()).toList(),
+    'favoriteTools': favoriteTools,
+    'recentTools': recentTools,
+    if (workspaceSession != null) 'workspaceSession': workspaceSession,
+    if (leftHanded) 'leftHanded': true,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -970,6 +1431,10 @@ class AppSettings {
     lockEnabled: j['lockEnabled'] as bool? ?? false,
     lockPinHash: j['lockPinHash'] as String? ?? '',
     shapeSnapEnabled: j['shapeSnapEnabled'] as bool? ?? true,
+    shapeHoldSnapEnabled: j['shapeHoldSnapEnabled'] as bool? ?? true,
+    shapeGridSnapEnabled: j['shapeGridSnapEnabled'] as bool? ?? false,
+    smoothingStrength: ((j['smoothingStrength'] as num?)?.toDouble() ?? 1.0)
+        .clamp(0.0, 2.0),
     pencilKitEnabled: j['pencilKitEnabled'] as bool? ?? false,
     biometricUnlockEnabled: j['biometricUnlockEnabled'] as bool? ?? false,
     syncEnabled: j['syncEnabled'] as bool? ?? false,
@@ -987,6 +1452,23 @@ class AppSettings {
         .map((e) => PenPreset.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     redSheetColor: (j['redSheetColor'] as num?)?.toInt() ?? 0xFFE05252,
+    favoritePapers: ((j['favoritePapers'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    recentPapers: ((j['recentPapers'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    savedPapers: ((j['savedPapers'] as List?) ?? [])
+        .map((e) => SavedPaper.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    favoriteTools: ((j['favoriteTools'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    recentTools: ((j['recentTools'] as List?) ?? [])
+        .map((e) => e.toString())
+        .toList(),
+    workspaceSession: j['workspaceSession'] as String?,
+    leftHanded: j['leftHanded'] as bool? ?? false,
   );
 }
 

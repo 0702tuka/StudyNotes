@@ -32,6 +32,29 @@ class RulerGeometry {
   Offset get rotateHandle => center + _axis * (length / 2 - 4);
   Offset get closeHandle => center - _axis * (length / 2 - 4);
 
+  /// Drag to change the ruler length.
+  Offset get resizeHandle =>
+      center + _axis * (length / 2 - 4) + _normal * (height / 2 + 16);
+
+  /// Angle in degrees, normalized to -180..180 (0 = horizontal).
+  double get angleDegrees {
+    var deg = angle * 180 / 3.141592653589793;
+    while (deg > 180) {
+      deg -= 360;
+    }
+    while (deg <= -180) {
+      deg += 360;
+    }
+    return deg;
+  }
+
+  /// Snap an angle to horizontal/vertical when within 4 degrees.
+  static double snapHorizontalVertical(double angle) {
+    const step = 3.141592653589793 / 2;
+    final snapped = (angle / step).round() * step;
+    return (angle - snapped).abs() < 0.07 ? snapped : angle;
+  }
+
   /// Distance from [p] to the drawing-edge segment.
   double distanceToEdge(Offset p) {
     final a = edgeStart, b = edgeEnd;
@@ -169,6 +192,22 @@ class RulerPainter extends CustomPainter {
     handle(g.closeHandle, Icons.close);
     handle(g.moveHandle, Icons.open_with);
     handle(g.rotateHandle, Icons.rotate_right);
+    handle(g.resizeHandle, Icons.swap_horiz);
+    // Angle readout near the move handle.
+    final deg = g.angleDegrees;
+    final label = TextPainter(
+      text: TextSpan(
+        text: '${deg.toStringAsFixed(0)}°',
+        style: TextStyle(
+          color: color,
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+          backgroundColor: Colors.white.withValues(alpha: 0.85),
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    label.paint(canvas, g.moveHandle + Offset(-label.width / 2, 20));
   }
 
   @override

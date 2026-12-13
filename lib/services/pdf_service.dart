@@ -183,6 +183,8 @@ class PdfService {
                   painter: (canvas, size) => _paintInk(canvas, page),
                 ),
               ),
+              if (page.isManuscript && page.manuscriptText.isNotEmpty)
+                ..._manuscriptGlyphWidgets(page),
               for (final t in page.texts)
                 pw.Positioned(
                   left: t.x,
@@ -208,6 +210,30 @@ class PdfService {
     return file;
   }
 
+  /// Manuscript composition glyphs as positioned text (one per cell).
+  static List<pw.Widget> _manuscriptGlyphWidgets(NotePage page) {
+    final settings = page.manuscript;
+    final layout = layoutManuscript(page.manuscriptText, settings);
+    final sheet = page.manuscriptPageIndex;
+    if (sheet < 0 || sheet >= layout.pages.length) return const [];
+    final geo = ManuscriptGeometry.fit(
+      page.canvasWidth,
+      page.canvasHeight,
+      settings,
+      inset: page.paperInset,
+    );
+    final cell = geo.cell;
+    return [
+      for (final p in layout.pages[sheet])
+        if (p.text.isNotEmpty)
+          pw.Positioned(
+            left: geo.cellRect(p.line, p.index).$1 + cell * 0.09,
+            top: geo.cellRect(p.line, p.index).$2 + cell * 0.09,
+            child: pw.Text(p.text, style: pw.TextStyle(fontSize: cell * 0.82)),
+          ),
+    ];
+  }
+
   static void _paintPageBackground(PdfGraphics canvas, NotePage page) {
     canvas
       ..setFillColor(PdfColor.fromInt(page.paperColorValue))
@@ -217,6 +243,28 @@ class PdfService {
     // closely enough for print).
     final paper = page.isPdf ? page.marginPaper : page.paper;
     if (paper == PaperTemplate.blank) return;
+    if (page.isManuscript) {
+      final ms = page.manuscript;
+      final geo = ManuscriptGeometry.fit(
+        page.canvasWidth,
+        page.canvasHeight,
+        ms,
+        inset: page.paperInset,
+      );
+      canvas
+        ..setStrokeColor(PdfColor.fromInt(page.lineColorValue))
+        ..setLineWidth(0.7);
+      for (var line = 0; line < geo.lines; line++) {
+        final cells = ms.cellsInLine(line);
+        for (var i = 0; i < cells; i++) {
+          final (x, y, cell) = geo.cellRect(line, i);
+          canvas
+            ..drawRect(x, page.canvasHeight - y - cell, cell, cell)
+            ..strokePath();
+        }
+      }
+      return;
+    }
     canvas
       ..setStrokeColor(PdfColor.fromInt(page.lineColorValue))
       ..setLineWidth(0.7);

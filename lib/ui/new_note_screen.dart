@@ -9,12 +9,14 @@ import 'color_palette.dart';
 import 'cover_design.dart';
 import 'editor_screen.dart';
 import 'paper_painter.dart';
+import 'paper_picker.dart';
 
 /// Full-screen new-note creation (Goodnotes/CollaNote style):
 /// cover + paper previews, cover designs, paper templates by category.
 class NewNoteScreen extends ConsumerStatefulWidget {
-  const NewNoteScreen({super.key, this.folderId});
+  const NewNoteScreen({super.key, this.folderId, this.onCreated});
   final String? folderId;
+  final void Function(String noteId)? onCreated;
 
   @override
   ConsumerState<NewNoteScreen> createState() => _NewNoteScreenState();
@@ -35,36 +37,6 @@ const _lineLight = 0xFFB9C8E8;
 const _lineCream = 0xFFD8C9A3;
 const _lineDark = 0xFF555555;
 
-const _categories = <String, List<_PaperChoice>>{
-  'ベーシック': [
-    _PaperChoice(PaperTemplate.blank, _white, _lineLight, '無地'),
-    _PaperChoice(PaperTemplate.lined, _white, _lineLight, '横罫線'),
-    _PaperChoice(PaperTemplate.grid, _white, _lineLight, '方眼'),
-    _PaperChoice(PaperTemplate.dots, _white, _lineLight, 'ドット'),
-  ],
-  '視力保護': [
-    _PaperChoice(PaperTemplate.blank, _cream, _lineCream, '無地'),
-    _PaperChoice(PaperTemplate.lined, _cream, _lineCream, '横罫線'),
-    _PaperChoice(PaperTemplate.grid, _cream, _lineCream, '方眼'),
-    _PaperChoice(PaperTemplate.dots, _cream, _lineCream, 'ドット'),
-  ],
-  '黒': [
-    _PaperChoice(PaperTemplate.blank, _black, _lineDark, '無地'),
-    _PaperChoice(PaperTemplate.lined, _black, _lineDark, '横罫線'),
-    _PaperChoice(PaperTemplate.grid, _black, _lineDark, '方眼'),
-    _PaperChoice(PaperTemplate.dots, _black, _lineDark, 'ドット'),
-  ],
-  '学習': [
-    _PaperChoice(PaperTemplate.cornell, _white, _lineLight, 'コーネル式'),
-    _PaperChoice(PaperTemplate.manuscript, _white, _lineLight, '原稿用紙'),
-    _PaperChoice(PaperTemplate.english, _white, _lineLight, '英語罫線'),
-    _PaperChoice(PaperTemplate.staff, _white, _lineLight, '五線譜'),
-    _PaperChoice(PaperTemplate.coordinate, _white, _lineLight, '座標用紙'),
-    _PaperChoice(PaperTemplate.flashcard, _white, _lineLight, '単語帳'),
-    _PaperChoice(PaperTemplate.planner, _white, _lineLight, '学習計画表'),
-  ],
-};
-
 const _sizes = <String, (double, double)>{
   'A5': (420, 595),
   'B5': (516, 729),
@@ -80,13 +52,20 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
   String? _folderId;
   String _coverStyle = 'pop';
   int _coverColor = 0xFF2E9BE6;
-  _PaperChoice _paperChoice = _categories['ベーシック']![1];
+  _PaperChoice _paperChoice = const _PaperChoice(
+    PaperTemplate.lined,
+    _white,
+    _lineLight,
+    '横罫線',
+  );
+  SavedPaper? _savedPaper;
 
   /// Selected user-registered template; null means built-in ruled paper.
   CustomTemplate? _customTemplate;
   String _sizeName = 'A4大きめ';
   double _spacing = 32;
   bool _landscape = false;
+  bool _infinite = false;
   bool _initialized = false;
 
   @override
@@ -105,7 +84,9 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
         ? null
         : lib.templates.where((t) => t.id == _customTemplate!.id).firstOrNull;
     final (w, h) = _sizes[_sizeName]!;
+    final savedSettings = _savedPaper?.settings;
     final note = Note(
+      kind: _infinite ? 'infinite' : 'page',
       title: _title.text.trim().isEmpty ? '新しいノート' : _title.text.trim(),
       subject: folder?.name ?? 'その他',
       colorValue: _coverColor,
@@ -113,26 +94,61 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
       folderId: _folderId,
       pages: [
         NotePage(
-          width: _landscape ? h : w,
-          height: _landscape ? w : h,
+          width: _infinite ? 6000 : (_landscape ? h : w),
+          height: _infinite ? 6000 : (_landscape ? w : h),
           paper: _paperChoice.paper,
           paperColorValue: _paperChoice.paperColor,
           lineColorValue: _paperChoice.lineColor,
-          spacing: _spacing,
+          spacing: savedSettings?.spacing ?? _spacing,
+          lineWidth: savedSettings?.lineWidth ?? 1,
+          paperInset: savedSettings?.inset ?? 0,
           templateImagePath: template != null && !template.isPdf
               ? template.path
               : null,
           templatePdfPath: template != null && template.isPdf
               ? template.path
               : null,
+          manuscriptSettings: _paperChoice.paper == PaperTemplate.manuscript
+              ? (savedSettings?.manuscript?.copy() ?? ManuscriptSettings())
+              : null,
+          manuscriptGroupId: _paperChoice.paper == PaperTemplate.manuscript
+              ? newId()
+              : null,
         ),
       ],
     );
-    ref.read(libraryProvider.notifier).mutate((l) => l.notes.insert(0, note));
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
+    note.defaultPaperSettings = PaperSettings(
+      paper: _paperChoice.paper,
+      paperColorValue: _paperChoice.paperColor,
+      lineColorValue: _paperChoice.lineColor,
+      spacing: savedSettings?.spacing ?? _spacing,
+      lineWidth: savedSettings?.lineWidth ?? 1,
+      inset: savedSettings?.inset ?? 0,
+      width: _landscape ? h : w,
+      height: _landscape ? w : h,
+      templateImagePath: template != null && !template.isPdf
+          ? template.path
+          : null,
+      templatePdfPath: template != null && template.isPdf
+          ? template.path
+          : null,
+      manuscript: _paperChoice.paper == PaperTemplate.manuscript
+          ? (savedSettings?.manuscript?.copy() ?? ManuscriptSettings())
+          : null,
     );
+    ref.read(libraryProvider.notifier).mutate((l) {
+      l.notes.insert(0, note);
+      l.settings.touchRecentPaper(_paperChoice.paper);
+    });
+    if (widget.onCreated != null) {
+      Navigator.pop(context);
+      widget.onCreated!(note.id);
+    } else {
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
+      );
+    }
   }
 
   Widget _paperPreview(_PaperChoice c, {double width = 120}) {
@@ -252,11 +268,7 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
       final folder = lib.folders.where((f) => f.id == _folderId).firstOrNull;
       if (folder != null) _coverColor = folder.colorValue;
       final def = lib.settings.defaultPaper;
-      for (final list in _categories.values) {
-        for (final c in list) {
-          if (c.paper == def && c.paperColor == _white) _paperChoice = c;
-        }
-      }
+      _paperChoice = _PaperChoice(def, _white, _lineLight, def.label);
     }
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
@@ -322,6 +334,31 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
             ),
           ),
           const SizedBox(height: 20),
+          const SizedBox(height: 14),
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(
+                value: false,
+                icon: Icon(Icons.menu_book_outlined),
+                label: Text('ページ型ノート'),
+              ),
+              ButtonSegment(
+                value: true,
+                icon: Icon(Icons.all_inclusive),
+                label: Text('無限キャンバス'),
+              ),
+            ],
+            selected: {_infinite},
+            onSelectionChanged: (v) => setState(() => _infinite = v.first),
+          ),
+          if (_infinite)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text(
+                '上下左右に自由に書けます。背景は方眼・ドット等から選べます。',
+                style: TextStyle(color: Colors.grey, fontSize: 12),
+              ),
+            ),
           // Cover + paper previews
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -519,148 +556,75 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
             ),
           ),
           const SizedBox(height: 8),
-          // Paper templates by category
-          for (final entry in _categories.entries) ...[
-            Padding(
-              padding: const EdgeInsets.only(top: 18, bottom: 10),
-              child: Text(
-                entry.key,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w800,
-                ),
-              ),
-            ),
-            SizedBox(
-              height: 168,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final c in entry.value)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setState(() {
-                          _paperChoice = c;
-                          _customTemplate = null;
-                        }),
-                        child: Column(
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color:
-                                      _customTemplate == null &&
-                                          identical(_paperChoice, c)
-                                      ? scheme.primary
-                                      : Colors.transparent,
-                                  width: 3,
-                                ),
-                              ),
-                              child: Stack(
-                                children: [
-                                  _paperPreview(c, width: 96),
-                                  if (_customTemplate == null &&
-                                      identical(_paperChoice, c))
-                                    const Positioned(
-                                      bottom: 6,
-                                      left: 0,
-                                      right: 0,
-                                      child: CircleAvatar(
-                                        radius: 12,
-                                        child: Icon(Icons.check, size: 16),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            Text(c.label),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-          // User-registered templates (settings > 独自テンプレート)
-          const Padding(
-            padding: EdgeInsets.only(top: 18, bottom: 10),
-            child: Text(
-              '独自テンプレート',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
+          // Paper color variants
+          const SizedBox(height: 18),
+          const Text(
+            '用紙の色',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
           ),
-          if (lib.templates.isEmpty)
-            const Text(
-              '設定画面の「独自テンプレート」から画像やPDFを登録すると、ここで用紙として選べます。',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
-            )
-          else
-            SizedBox(
-              height: 168,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  for (final t in lib.templates)
-                    Padding(
-                      padding: const EdgeInsets.only(right: 14),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () => setState(() {
-                          // Tap again to go back to built-in paper.
-                          _customTemplate = _customTemplate?.id == t.id
-                              ? null
-                              : t;
-                        }),
-                        child: Column(
-                          children: [
-                            Container(
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: _customTemplate?.id == t.id
-                                      ? scheme.primary
-                                      : Colors.transparent,
-                                  width: 3,
-                                ),
-                              ),
-                              child: Stack(
-                                children: [
-                                  _customTemplatePreview(t, width: 96),
-                                  if (_customTemplate?.id == t.id)
-                                    const Positioned(
-                                      bottom: 6,
-                                      left: 0,
-                                      right: 0,
-                                      child: CircleAvatar(
-                                        radius: 12,
-                                        child: Icon(Icons.check, size: 16),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            SizedBox(
-                              width: 100,
-                              child: Text(
-                                t.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            children: [
+              for (final (label, pc, lc) in const [
+                ('白', _white, _lineLight),
+                ('視力保護', _cream, _lineCream),
+                ('黒', _black, _lineDark),
+              ])
+                ChoiceChip(
+                  label: Text(label),
+                  selected: _paperChoice.paperColor == pc,
+                  onSelected: (_) => setState(
+                    () => _paperChoice = _PaperChoice(
+                      _paperChoice.paper,
+                      pc,
+                      lc,
+                      _paperChoice.label,
                     ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            '用紙テンプレート（教科別）',
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          PaperPicker(
+            selected: _paperChoice.paper,
+            paperColorValue: _paperChoice.paperColor,
+            lineColorValue: _paperChoice.lineColor,
+            spacing: _spacing,
+            onPick: (pick) => setState(() {
+              _savedPaper = pick.saved;
+              _customTemplate = pick.custom;
+              if (pick.saved != null) {
+                final st = pick.saved!.settings;
+                _paperChoice = _PaperChoice(
+                  st.paper,
+                  st.paperColorValue,
+                  st.lineColorValue,
+                  pick.saved!.name,
+                );
+                _spacing = st.spacing;
+              } else if (pick.custom != null) {
+                _paperChoice = _PaperChoice(
+                  _paperChoice.paper,
+                  _paperChoice.paperColor,
+                  _paperChoice.lineColor,
+                  pick.custom!.name,
+                );
+              } else {
+                _paperChoice = _PaperChoice(
+                  pick.template,
+                  _paperChoice.paperColor,
+                  _paperChoice.lineColor,
+                  pick.template.label,
+                );
+              }
+            }),
+          ),
         ],
       ),
     );

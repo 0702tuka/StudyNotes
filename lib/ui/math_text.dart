@@ -51,6 +51,58 @@ const _greek = <String, String>{
   'because': '∵',
   'propto': '∝',
   'sim': '∼',
+  'forall': '∀',
+  'exists': '∃',
+  'Rightarrow': '⇒',
+  'Leftrightarrow': '⇔',
+  'implies': '⇒',
+  'equiv': '≡',
+  'cong': '≅',
+  'le': '≤',
+  'ge': '≥',
+  'ne': '≠',
+  'to': '→',
+  'gets': '←',
+  'mapsto': '↦',
+  'ldots': '…',
+  'cdots': '⋯',
+  'prime': '′',
+  'circ': '∘',
+  'bullet': '•',
+  'star': '★',
+  'nparallel': '∦',
+  'measuredangle': '∡',
+  'sphericalangle': '∢',
+  'Gamma': 'Γ',
+  'Theta': 'Θ',
+  'Lambda': 'Λ',
+  'Xi': 'Ξ',
+  'Pi': 'Π',
+  'Phi': 'Φ',
+  'Psi': 'Ψ',
+  'psi': 'ψ',
+  'xi': 'ξ',
+  'zeta': 'ζ',
+  'eta': 'η',
+  'kappa': 'κ',
+  'nu': 'ν',
+  'omicron': 'ο',
+  'upsilon': 'υ',
+  'chi': 'χ',
+  'varepsilon': 'ε',
+  'varphi': 'φ',
+  'varnothing': '∅',
+  'subset': '⊂',
+  'supset': '⊃',
+  'subseteq': '⊆',
+  'supseteq': '⊇',
+  'setminus': '∖',
+  'land': '∧',
+  'lor': '∨',
+  'neg': '¬',
+  'oplus': '⊕',
+  'otimes': '⊗',
+  'odot': '⊙',
 };
 
 const _super = <String, String>{
@@ -117,6 +169,37 @@ String _mapScript(String s, Map<String, String> table) =>
 
 /// Convert TeX-like input to a readable Unicode string.
 /// e.g. `\frac{-b \pm \sqrt{b^2-4ac}}{2a}` -> `(-b ± √(b²-4ac))⁄(2a)`.
+const _functions = {
+  'sin',
+  'cos',
+  'tan',
+  'sec',
+  'csc',
+  'cot',
+  'arcsin',
+  'arccos',
+  'arctan',
+  'sinh',
+  'cosh',
+  'tanh',
+  'log',
+  'ln',
+  'exp',
+  'lim',
+  'max',
+  'min',
+  'det',
+  'gcd',
+  'lcm',
+  'deg',
+  'arg',
+  'dim',
+  'ker',
+  'sup',
+  'inf',
+  'mod',
+};
+
 String formatMath(String input) {
   final out = StringBuffer();
   var i = 0;
@@ -136,10 +219,63 @@ String formatMath(String input) {
         i = di;
         out.write('(${formatMath(num)})⁄(${formatMath(den)})');
       } else if (cmd == 'sqrt') {
+        var root = '';
+        if (i < input.length && input[i] == '[') {
+          final end = input.indexOf(']', i);
+          if (end > i) {
+            root = _mapScript(input.substring(i + 1, end), _super);
+            i = end + 1;
+          }
+        }
         final (body, ni) = _group(input, i);
         i = ni;
-        out.write('√(${formatMath(body)})');
-      } else if (cmd == 'text' || cmd == 'mathrm') {
+        out.write('$root√(${formatMath(body)})');
+      } else if (cmd == 'binom') {
+        final (n, ni) = _group(input, i);
+        final (k, ki) = _group(input, ni);
+        i = ki;
+        out.write('C(${formatMath(n)}, ${formatMath(k)})');
+      } else if (cmd == 'vec' || cmd == 'overrightarrow') {
+        final (body, ni) = _group(input, i);
+        i = ni;
+        out.write('${formatMath(body)}\u20D7');
+      } else if (cmd == 'hat') {
+        final (body, ni) = _group(input, i);
+        i = ni;
+        out.write('${formatMath(body)}\u0302');
+      } else if (cmd == 'bar' || cmd == 'overline') {
+        final (body, ni) = _group(input, i);
+        i = ni;
+        out.write(formatMath(body).split('').map((c) => '$c\u0305').join());
+      } else if (cmd == 'underline') {
+        final (body, ni) = _group(input, i);
+        i = ni;
+        out.write(formatMath(body).split('').map((c) => '$c\u0332').join());
+      } else if (cmd == 'abs') {
+        final (body, ni) = _group(input, i);
+        i = ni;
+        out.write('|${formatMath(body)}|');
+      } else if (cmd == 'begin') {
+        final (env, ni) = _group(input, i);
+        final endTag = '\\end{$env}';
+        final end = input.indexOf(endTag, ni);
+        final body = end < 0 ? input.substring(ni) : input.substring(ni, end);
+        i = end < 0 ? input.length : end + endTag.length;
+        out.write(_formatEnvironment(env, body));
+      } else if (cmd == 'left' || cmd == 'right') {
+        // \left( \right) etc: emit the delimiter itself.
+        if (i < input.length) {
+          final d = input[i];
+          i++;
+          out.write(d == '.' ? '' : d);
+        }
+      } else if (_functions.contains(cmd)) {
+        out.write(cmd);
+      } else if (cmd == 'text' ||
+          cmd == 'mathrm' ||
+          cmd == 'mathbf' ||
+          cmd == 'mathbb' ||
+          cmd == 'mathcal') {
         final (body, ni) = _group(input, i);
         i = ni;
         out.write(body);
@@ -161,4 +297,42 @@ String formatMath(String input) {
     }
   }
   return out.toString();
+}
+
+/// \begin{matrix|pmatrix|bmatrix|cases|array} ... \end{...}
+/// Rows separated by \\, cells by &. Rendered as bracketed multi-line
+/// text so it stays editable as plain TeX-like source.
+String _formatEnvironment(String env, String body) {
+  final rows = body
+      .split(r'\\')
+      .map((row) => row.split('&').map((c) => formatMath(c.trim())).toList())
+      .where((row) => row.any((c) => c.isNotEmpty))
+      .toList();
+  if (rows.isEmpty) return '';
+  final lines = [for (final row in rows) row.join('  ')];
+  if (env == 'cases') {
+    return lines.map((l) => '⎧ $l').join('\n');
+  }
+  final (open, close) = switch (env) {
+    'pmatrix' => ('(', ')'),
+    'bmatrix' => ('[', ']'),
+    'Bmatrix' => ('{', '}'),
+    'vmatrix' => ('|', '|'),
+    _ => ('', ''),
+  };
+  if (open.isEmpty) return lines.join('\n');
+  if (lines.length == 1) return '$open${lines.first}$close';
+  return [
+    for (var i = 0; i < lines.length; i++)
+      '${i == 0
+              ? '⎡'
+              : i == lines.length - 1
+              ? '⎣'
+              : '⎢'} ${lines[i]} '
+          '${i == 0
+              ? '⎤'
+              : i == lines.length - 1
+              ? '⎦'
+              : '⎥'}',
+  ].join('\n');
 }

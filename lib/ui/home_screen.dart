@@ -23,13 +23,17 @@ import 'print_pdf_screen.dart';
 import 'settings_screen.dart';
 import 'theme.dart';
 import 'timer_screen.dart';
+import 'tools_screen.dart';
 
 enum _Filter { all, recent, favorites, trash }
 
 enum _Sort { updated, created, title }
 
 class HomeScreen extends ConsumerStatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.onOpenNote});
+
+  /// When set (workspace tabs), notes open as tabs instead of routes.
+  final void Function(String noteId)? onOpenNote;
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
@@ -58,13 +62,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       const ExamScreen(),
       const AnalyticsScreen(),
       const ChatGptScreen(),
+      ToolsScreen(onOpenTab: (i) => setState(() => _tab = i)),
       const SettingsScreen(),
     ];
     final bg = lib.settings.bgImagePath;
     final content = wide
         ? Row(
             children: [
-              // 9 destinations can overflow short windows; let the
+              // 10 destinations can overflow short windows; let the
               // rail scroll instead of clipping.
               LayoutBuilder(
                 builder: (ctx, constraints) => SingleChildScrollView(
@@ -125,6 +130,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           NavigationRailDestination(
                             icon: Icon(Icons.chat_bubble_outline),
                             label: Text('ChatGPT'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.build_outlined),
+                            label: Text('ツール'),
                           ),
                           NavigationRailDestination(
                             icon: Icon(Icons.settings_outlined),
@@ -197,6 +206,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 NavigationDestination(
                   icon: Icon(Icons.chat_bubble_outline),
                   label: 'ChatGPT',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.build_outlined),
+                  label: 'ツール',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.settings_outlined),
@@ -470,7 +483,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         final inText = n.pages.any(
           (p) =>
               p.texts.any((t) => t.text.toLowerCase().contains(q)) ||
-              p.pdfText.toLowerCase().contains(q),
+              p.pdfText.toLowerCase().contains(q) ||
+              p.manuscriptText.toLowerCase().contains(q),
         );
         final hit =
             n.title.toLowerCase().contains(q) ||
@@ -658,12 +672,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   }
                 }
                 if (!mounted) return;
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => EditorScreen(noteId: note.id),
-                  ),
-                );
+                if (widget.onOpenNote != null) {
+                  widget.onOpenNote!(note.id);
+                } else {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) => EditorScreen(noteId: note.id),
+                    ),
+                  );
+                }
               },
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -1150,7 +1168,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     } else if (action == 'print') {
       await Navigator.push(
         context,
-        MaterialPageRoute(builder: (_) => PrintPdfScreen(folderId: _folderId)),
+        MaterialPageRoute(
+          builder: (_) =>
+              PrintPdfScreen(folderId: _folderId, onCreated: widget.onOpenNote),
+        ),
       );
     } else if (action == 'folder') {
       await _createFolder(_folderId);
@@ -1160,7 +1181,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _createNote() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(builder: (_) => NewNoteScreen(folderId: _folderId)),
+      MaterialPageRoute(
+        builder: (_) =>
+            NewNoteScreen(folderId: _folderId, onCreated: widget.onOpenNote),
+      ),
     );
   }
 
@@ -1198,10 +1222,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           .mutate((lib) => lib.notes.insert(0, note));
       if (mounted) Navigator.pop(context);
       if (mounted) {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
-        );
+        if (widget.onOpenNote != null) {
+          widget.onOpenNote!(note.id);
+        } else {
+          await Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
+          );
+        }
       }
     } catch (e) {
       if (mounted) {

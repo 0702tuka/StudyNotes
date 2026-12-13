@@ -13,8 +13,9 @@ import 'editor_screen.dart';
 /// Photograph / pick printed handouts, order the pages, and turn them
 /// into an A4 PDF that can be shared or imported as a margin note.
 class PrintPdfScreen extends ConsumerStatefulWidget {
-  const PrintPdfScreen({super.key, this.folderId});
+  const PrintPdfScreen({super.key, this.folderId, this.onCreated});
   final String? folderId;
+  final void Function(String noteId)? onCreated;
 
   @override
   ConsumerState<PrintPdfScreen> createState() => _PrintPdfScreenState();
@@ -113,10 +114,15 @@ class _PrintPdfScreenState extends ConsumerState<PrintPdfScreen> {
           .read(libraryProvider.notifier)
           .mutate((lib) => lib.notes.insert(0, note));
       if (!mounted) return;
-      await Navigator.pushReplacement(
-        context,
-        MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
-      );
+      if (widget.onCreated != null) {
+        Navigator.pop(context);
+        widget.onCreated!(note.id);
+      } else {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(builder: (_) => EditorScreen(noteId: note.id)),
+        );
+      }
     } catch (e) {
       _showError('ノートとして取り込めませんでした: $e');
     }
