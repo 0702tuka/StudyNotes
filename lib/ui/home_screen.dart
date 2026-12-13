@@ -227,20 +227,54 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     onSelected: (_) => setState(() => _filter = f),
                   ),
                 ),
-              for (final s in subjectColors.keys)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ChoiceChip(
+                  avatar: const Icon(Icons.folder_open_outlined, size: 16),
+                  label: const Text('すべてのノート'),
+                  selected: _folderId == null,
+                  onSelected: (_) => setState(() => _folderId = null),
+                ),
+              ),
+              for (final f in lib.folders)
                 Padding(
                   padding: const EdgeInsets.only(right: 8),
-                  child: ChoiceChip(
-                    avatar: CircleAvatar(
-                      backgroundColor: Color(subjectColors[s]!),
-                      radius: 6,
+                  child: GestureDetector(
+                    onLongPress: () => _folderMenu(f),
+                    child: ChoiceChip(
+                      avatar: Icon(
+                        f.locked ? Icons.lock : Icons.folder,
+                        size: 16,
+                        color: Color(f.colorValue),
+                      ),
+                      label: Text(f.name),
+                      selected: _folderId == f.id,
+                      onSelected: (_) async {
+                        if (f.locked && _folderId != f.id) {
+                          if (!await verifyPinDialog(
+                            context,
+                            ref,
+                            title: 'フォルダのロック解除',
+                          )) {
+                            return;
+                          }
+                        }
+                        if (mounted) setState(() => _folderId = f.id);
+                      },
                     ),
-                    label: Text(s),
-                    selected: _subject == s,
-                    onSelected: (sel) =>
-                        setState(() => _subject = sel ? s : null),
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ActionChip(
+                  avatar: const Icon(
+                    Icons.create_new_folder_outlined,
+                    size: 16,
+                  ),
+                  label: const Text('フォルダを作成'),
+                  onPressed: () => _createFolder(null),
+                ),
+              ),
             ],
           ),
         ),
@@ -262,14 +296,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ],
     );
 
-    if (!wide) return content;
-    return Row(
-      children: [
-        SizedBox(width: 220, child: _sidebar(lib)),
-        const VerticalDivider(width: 1),
-        Expanded(child: content),
-      ],
-    );
+    return content;
   }
 
   Widget _greetingBanner(Library lib) {
