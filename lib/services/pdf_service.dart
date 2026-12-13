@@ -123,6 +123,25 @@ class PdfService {
     );
   }
 
+  /// Extract embedded text lines from a PDF (all pages). Scanned-image
+  /// PDFs have no embedded text and yield an empty list — the caller
+  /// should then offer OCR (mobile) or paste instead.
+  static Future<List<String>> extractTextLines(String path) async {
+    final doc = await _open(path);
+    final lines = <String>[];
+    for (final page in doc.pages) {
+      try {
+        final text = (await page.loadText())?.fullText ?? '';
+        lines.addAll(
+          text.split('\n').map((e) => e.trim()).where((e) => e.isNotEmpty),
+        );
+      } catch (_) {
+        // Page without a text layer: skip, others may still have text.
+      }
+    }
+    return lines;
+  }
+
   /// Export the whole note (material + margins + ink) as a PDF file.
   static Future<File> exportNote(Note note, Storage storage) async {
     final doc = pw.Document(title: note.title);

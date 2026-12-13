@@ -48,3 +48,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // ML Kit OCR: Japanese script (Latin is bundled by the plugin).
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
+}

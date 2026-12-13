@@ -16,6 +16,7 @@ import '../services/pencilkit.dart';
 import '../services/sync_service.dart';
 import '../services/pin_lock.dart';
 import 'lock_screen.dart';
+import 'mlkit_models_screen.dart';
 import 'color_palette.dart';
 import 'theme.dart';
 
@@ -519,6 +520,78 @@ class SettingsScreen extends ConsumerWidget {
             subtitle: const Text('SupabaseのSQLエディタで一度だけ実行してください'),
             trailing: const Icon(Icons.copy_outlined),
             onTap: () => _showSyncSql(context),
+          ),
+          const _Header('文字認識・美文字補正'),
+          ListTile(
+            leading: const Icon(Icons.draw_outlined),
+            title: const Text('文字認識モデル（ML Kit）'),
+            subtitle: const Text('手書き認識の言語モデル取得・削除。OCRはモデル不要'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const MlKitModelsScreen()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.auto_fix_high_outlined),
+            title: const Text('美文字補正の強さ'),
+            subtitle: Text(
+              '投げ縄選択→美文字補正の初期値 ${(s.beautifyStrength * 100).round()}%',
+            ),
+            trailing: SizedBox(
+              width: 160,
+              child: Slider(
+                value: s.beautifyStrength,
+                min: 0,
+                max: 1,
+                onChanged: (v) => update(() => s.beautifyStrength = v),
+              ),
+            ),
+          ),
+          ListTile(
+            title: const Text('美文字補正の文字サイズ'),
+            subtitle: Text(
+              s.beautifyTargetHeight == null
+                  ? '自動（選択範囲の中央値）'
+                  : '${s.beautifyTargetHeight!.round()} pt',
+            ),
+            trailing: SizedBox(
+              width: 160,
+              child: Slider(
+                value: s.beautifyTargetHeight ?? 0,
+                min: 0,
+                max: 80,
+                divisions: 16,
+                onChanged: (v) =>
+                    update(() => s.beautifyTargetHeight = v == 0 ? null : v),
+              ),
+            ),
+          ),
+          ListTile(
+            title: const Text('美文字補正の字間'),
+            subtitle: Text('${s.beautifySpacing.toStringAsFixed(2)} 倍'),
+            trailing: SizedBox(
+              width: 160,
+              child: Slider(
+                value: s.beautifySpacing,
+                min: 0.5,
+                max: 2,
+                onChanged: (v) => update(() => s.beautifySpacing = v),
+              ),
+            ),
+          ),
+          ListTile(
+            title: const Text('美文字補正の行間'),
+            subtitle: Text('${s.beautifyLinePitch.toStringAsFixed(2)} 倍'),
+            trailing: SizedBox(
+              width: 160,
+              child: Slider(
+                value: s.beautifyLinePitch,
+                min: 0.7,
+                max: 2,
+                onChanged: (v) => update(() => s.beautifyLinePitch = v),
+              ),
+            ),
           ),
           const _Header('データ'),
           ListTile(

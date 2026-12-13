@@ -252,13 +252,13 @@ void main() {
   });
 
   group('integration', () {
-    test('tool catalog: only Phase 4 tools remain 準備中', () {
+    test('tool catalog: Phase 4 tools implemented, none 準備中', () {
       final planned = toolCatalog.values
           .expand((l) => l)
           .where((e) => !e.implemented)
           .map((e) => e.id)
           .toSet();
-      expect(planned, {'handwriting', 'spell', 'math-drill'});
+      expect(planned, isEmpty);
       // Every Phase 3 tool is implemented and opens a real screen.
       const phase3Ids = [
         'math-calc',

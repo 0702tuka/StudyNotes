@@ -66,6 +66,8 @@ TextStyle textItemStyle(TextItem t, {Color? color}) {
     fontWeight: t.bold ? FontWeight.bold : FontWeight.normal,
     fontStyle: t.italic ? FontStyle.italic : FontStyle.normal,
     decoration: t.underline ? TextDecoration.underline : TextDecoration.none,
+    letterSpacing: t.letterSpacing == 0 ? null : t.letterSpacing,
+    height: t.lineHeight,
     fontFamily: opt.family,
     fontFamilyFallback: opt.fallback.isEmpty ? null : opt.fallback,
   );

@@ -17,6 +17,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:pdf/pdf.dart' as pdfpkg;
 import 'package:pdf/widgets.dart' as pw;
 
+import '../ink/beautify.dart';
 import '../ink/geometry_tools.dart';
 import '../ink/ink_engine.dart';
 import '../ink/shape_recognition.dart';
@@ -25,11 +26,16 @@ import '../models/models.dart';
 import '../models/page_ops.dart';
 import '../services/storage.dart';
 import '../services/library_provider.dart';
+import '../services/mlkit_service.dart';
 import '../services/pdf_service.dart';
+import '../services/romaji.dart';
+import '../services/spellcheck.dart';
 import '../services/pencilkit.dart';
 import 'calculator.dart';
 import 'drafting_tools.dart';
 import 'math_editor.dart';
+import 'mlkit_models_screen.dart';
+import 'text_tools_dialog.dart';
 import 'chatgpt_screen.dart';
 import 'color_palette.dart';
 import 'paper_painter.dart';
@@ -45,6 +51,7 @@ import 'text_fonts.dart';
 
 part 'editor_page_tools.dart';
 part 'editor_batch2.dart';
+part 'editor_phase4.dart';
 
 enum Tool { pen, eraser, strokeEraser, lasso, shape, text, pan, laser, mask }
 
@@ -1680,6 +1687,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     decoration: const InputDecoration(hintText: 'テキストを入力'),
                     onChanged: (_) => setLocal(() {}),
                   ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      icon: const Icon(Icons.spellcheck_outlined, size: 18),
+                      label: const Text('スペルチェック・ローマ字変換・漢字の読み'),
+                      onPressed: () async {
+                        final converted = await showTextToolsDialog(
+                          ctx,
+                          initialText: controller.text,
+                        );
+                        if (converted != null) {
+                          controller.text = converted;
+                          setLocal(() {});
+                        }
+                      },
+                    ),
+                  ),
                   const SizedBox(height: 10),
                   Container(
                     width: double.infinity,
@@ -2148,6 +2172,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   const PopupMenuItem(
                     value: 'advancedEdit',
                     child: Text('高度な編集（対称・ベジェ・吸着）'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'beautifyPage',
+                    child: Text('美文字補正（ページ全体）'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'inkModels',
+                    child: Text('文字認識モデルの管理'),
                   ),
                   const PopupMenuItem(
                     value: 'operability',
@@ -5378,6 +5410,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             onPressed: () => _createCard(),
           ),
           IconButton(
+            tooltip: '文字認識・美文字',
+            icon: const Icon(Icons.auto_fix_high_outlined),
+            onPressed: _phase4SelectionMenu,
+          ),
+          IconButton(
             tooltip: 'スマート操作',
             icon: const Icon(Icons.auto_awesome_outlined),
             onPressed: _smartLassoMenu,
@@ -5743,6 +5780,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _subjectToolMenu();
       case 'advancedEdit':
         await _advancedEditSheet();
+      case 'beautifyPage':
+        await _beautifyDialog(wholePage: true);
+      case 'inkModels':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const MlKitModelsScreen()),
+        );
       case 'operability':
         await _operabilitySheet();
       case 'pencilkit':

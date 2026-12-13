@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../services/card_csv.dart';
 import '../services/library_provider.dart';
 import 'chatgpt_screen.dart';
+import 'ocr_cards_screen.dart';
 import 'tts_screen.dart';
 
 class FlashcardsScreen extends ConsumerStatefulWidget {
@@ -77,6 +78,19 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
             tooltip: 'CSVを取り込む（表面,裏面）',
             icon: const Icon(Icons.upload_file_outlined),
             onPressed: _importCsv,
+          ),
+          IconButton(
+            tooltip: 'OCR・テキストからカード作成',
+            icon: const Icon(Icons.document_scanner_outlined),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => OcrCardsScreen(
+                  initialSubject: _subject,
+                  initialDeck: _deck,
+                ),
+              ),
+            ),
           ),
           IconButton(
             tooltip: 'カードを追加',
@@ -1197,9 +1211,18 @@ class _StudySessionState extends ConsumerState<_StudySession> {
       });
   }
 
-  void _grade(bool correct) {
+  String _intervalLabel(Flashcard card, FsrsRating rating) {
+    final days = card.previewIntervals()[rating]!.inDays;
+    return days == 0 ? '今日' : '$days日後';
+  }
+
+  void _grade(bool correct) =>
+      _gradeRating(correct ? FsrsRating.good : FsrsRating.again);
+
+  void _gradeRating(FsrsRating rating) {
+    final correct = rating != FsrsRating.again;
     final card = _queue[_index];
-    ref.read(libraryProvider.notifier).mutate((_) => card.grade(correct));
+    ref.read(libraryProvider.notifier).mutate((_) => card.gradeRating(rating));
     setState(() {
       if (correct) {
         _correct++;
@@ -1389,21 +1412,27 @@ class _StudySessionState extends ConsumerState<_StudySession> {
                   else if (_showBack)
                     Row(
                       children: [
-                        Expanded(
-                          child: OutlinedButton.icon(
-                            onPressed: () => _grade(false),
-                            icon: const Icon(Icons.close),
-                            label: const Text('まだ覚えていない'),
+                        for (final rating in FsrsRating.values) ...[
+                          if (rating != FsrsRating.again)
+                            const SizedBox(width: 8),
+                          Expanded(
+                            child: rating == FsrsRating.good
+                                ? FilledButton(
+                                    onPressed: () => _gradeRating(rating),
+                                    child: Text(
+                                      '${rating.label}\n${_intervalLabel(_queue[_index], rating)}',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  )
+                                : OutlinedButton(
+                                    onPressed: () => _gradeRating(rating),
+                                    child: Text(
+                                      '${rating.label}\n${_intervalLabel(_queue[_index], rating)}',
+                                      textAlign: TextAlign.center,
+                                    ),
+                                  ),
                           ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: FilledButton.icon(
-                            onPressed: () => _grade(true),
-                            icon: const Icon(Icons.check),
-                            label: const Text('覚えた'),
-                          ),
-                        ),
+                        ],
                       ],
                     )
                   else

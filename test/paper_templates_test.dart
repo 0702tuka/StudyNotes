@@ -196,7 +196,7 @@ void main() {
       final planned = toolCatalog.values
           .expand((l) => l)
           .where((e) => !e.implemented);
-      expect(planned, isNotEmpty);
+      expect(planned, isEmpty);
       final implemented = toolCatalog.values
           .expand((l) => l)
           .where((e) => e.implemented);
@@ -255,8 +255,15 @@ void main() {
       expect(find.text('準備中'), findsNothing);
       await tester.enterText(find.byType(TextField), '手書き文字認識');
       await tester.pumpAndSettle();
-      expect(find.text('準備中'), findsWidgets);
+      // Phase 4: handwriting recognition is implemented (ML Kit).
+      expect(find.text('準備中'), findsNothing);
       await tester.enterText(find.byType(TextField), '暗記カード');
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.text('教科・単元フォルダと間隔反復'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('暗記カード').last);
       await tester.pump();

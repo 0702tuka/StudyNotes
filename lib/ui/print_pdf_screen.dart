@@ -9,6 +9,7 @@ import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import '../services/print_pdf_service.dart';
 import 'editor_screen.dart';
+import 'image_warp_screen.dart';
 
 /// Photograph / pick printed handouts, order the pages, and turn them
 /// into an A4 PDF that can be shared or imported as a margin note.
@@ -219,6 +220,23 @@ class _PrintPdfScreenState extends ConsumerState<PrintPdfScreen> {
                         trailing: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
+                            IconButton(
+                              tooltip: '台形補正',
+                              icon: const Icon(Icons.crop_outlined),
+                              onPressed: () async {
+                                final corrected = await Navigator.push<String>(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => ImageWarpScreen(
+                                      imagePath: _images[i].path,
+                                    ),
+                                  ),
+                                );
+                                if (corrected != null && mounted) {
+                                  setState(() => _images[i] = File(corrected));
+                                }
+                              },
+                            ),
                             IconButton(
                               icon: const Icon(Icons.delete_outline),
                               onPressed: () =>

@@ -4,6 +4,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/library_provider.dart';
 import 'calculator.dart';
 import 'chatgpt_screen.dart';
+import 'math_drill_screen.dart';
+import 'mlkit_models_screen.dart';
+import 'ocr_cards_screen.dart';
+import 'text_tools_dialog.dart';
 import 'subject_tools.dart';
 
 /// One entry in the integrated tools catalog. [tabIndex] switches the
@@ -330,8 +334,34 @@ const toolCatalog = <String, List<ToolEntry>>{
     ),
   ],
   '文字補正': [
-    ToolEntry('handwriting', '手書き文字認識', '手書きをテキストに変換', Icons.draw_outlined),
-    ToolEntry('spell', 'スペルチェック', '英語・ローマ字の修正候補', Icons.spellcheck_outlined),
+    ToolEntry(
+      'handwriting',
+      '手書き文字認識',
+      '投げ縄で選んでテキスト変換（Android/iOS）。モデル管理はこちら',
+      Icons.draw_outlined,
+      action: 'ink-models',
+    ),
+    ToolEntry(
+      'beautify',
+      '美文字補正',
+      '筆跡の傾き・大きさ・字間・行間を統一',
+      Icons.auto_fix_high_outlined,
+      hint: 'ノートで投げ縄選択→「文字認識・美文字」ボタン、または右上メニューの「美文字補正（ページ全体）」',
+    ),
+    ToolEntry(
+      'spell',
+      'スペルチェック・ローマ字変換',
+      '英語の修正候補、ローマ字⇔ひらがな、大小文字、漢字の読み',
+      Icons.spellcheck_outlined,
+      action: 'spell',
+    ),
+    ToolEntry(
+      'ocr-cards',
+      'OCRから暗記カード',
+      '写真・PDF・貼り付けテキストから一括作成',
+      Icons.document_scanner_outlined,
+      action: 'ocr-cards',
+    ),
   ],
   '読み上げ': [
     ToolEntry(
@@ -373,7 +403,13 @@ const toolCatalog = <String, List<ToolEntry>>{
       Icons.quiz_outlined,
       tabIndex: 7,
     ),
-    ToolEntry('math-drill', '数学の類題生成', '単元・難易度を指定して演習', Icons.quiz_outlined),
+    ToolEntry(
+      'math-drill',
+      '数学の類題生成',
+      '学年・単元・難易度・シードを指定して演習、自動採点',
+      Icons.quiz_outlined,
+      action: 'math-drill',
+    ),
     ToolEntry(
       'calendar',
       'テスト対策カレンダー',
@@ -504,6 +540,23 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
       await showCalculatorDialog(context);
     } else if (e.action == 'chatgpt') {
       await openChatGpt(context);
+    } else if (e.action == 'math-drill') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const MathDrillScreen()),
+      );
+    } else if (e.action == 'ocr-cards') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const OcrCardsScreen()),
+      );
+    } else if (e.action == 'ink-models') {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => const MlKitModelsScreen()),
+      );
+    } else if (e.action == 'spell') {
+      await showTextToolsDialog(context, initialText: '');
     } else if (e.action != null && buildSubjectTool(e.action!) != null) {
       await Navigator.push(
         context,

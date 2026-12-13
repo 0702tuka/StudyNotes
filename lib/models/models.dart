@@ -1,6 +1,9 @@
 import 'dart:math' as math;
 
 import '../manuscript/manuscript.dart';
+import '../services/fsrs.dart';
+
+export '../services/fsrs.dart';
 
 export '../manuscript/manuscript.dart';
 
@@ -342,6 +345,8 @@ class TextItem {
     this.layerId,
     this.locked = false,
     this.groupId,
+    this.letterSpacing = 0,
+    this.lineHeight,
   }) : id = id ?? newId();
   final String id;
   double x, y;
@@ -372,6 +377,13 @@ class TextItem {
   bool locked;
   String? groupId;
 
+  /// Extra letter spacing in points (0 = font default). Used by the
+  /// English-ruled alignment / beautiful-text placement.
+  double letterSpacing;
+
+  /// Line height multiplier (null = font default ~1.2).
+  double? lineHeight;
+
   TextItem copy() => TextItem(
     id: id,
     x: x,
@@ -390,6 +402,8 @@ class TextItem {
     layerId: layerId,
     locked: locked,
     groupId: groupId,
+    letterSpacing: letterSpacing,
+    lineHeight: lineHeight,
   );
 
   Map<String, dynamic> toJson() => {
@@ -410,6 +424,8 @@ class TextItem {
     if (layerId != null) 'layer': layerId,
     if (locked) 'locked': true,
     if (groupId != null) 'group': groupId,
+    if (letterSpacing != 0) 'ls': letterSpacing,
+    if (lineHeight != null) 'lh': lineHeight,
   };
   factory TextItem.fromJson(Map<String, dynamic> j) => TextItem(
     id: j['id'] as String?,
@@ -429,6 +445,8 @@ class TextItem {
     layerId: j['layer'] as String?,
     locked: j['locked'] as bool? ?? false,
     groupId: j['group'] as String?,
+    letterSpacing: (j['ls'] as num?)?.toDouble() ?? 0,
+    lineHeight: (j['lh'] as num?)?.toDouble(),
   );
 }
 
@@ -1667,9 +1685,35 @@ class Flashcard {
     List<String>? choices,
     this.imagePath,
     this.audioPath,
+    double? stability,
+    double? difficulty,
+    int? reps,
+    int? lapses,
+    DateTime? lastReviewAt,
   }) : id = id ?? newId(),
        dueAt = dueAt ?? DateTime.now(),
-       choices = choices ?? [];
+       choices = choices ?? [] {
+    if (stability != null || reps != null) {
+      this.stability = stability ?? 0;
+      this.difficulty = difficulty ?? 0;
+      this.reps = reps ?? 0;
+      this.lapses = lapses ?? 0;
+      this.lastReviewAt = lastReviewAt;
+    } else {
+      // Legacy card (pre-FSRS JSON): derive FSRS state from Leitner box.
+      final migrated = FsrsScheduler.fromLeitner(
+        box: box,
+        correctCount: correctCount,
+        wrongCount: wrongCount,
+        dueAt: this.dueAt,
+      );
+      this.stability = migrated.stability;
+      this.difficulty = migrated.difficulty;
+      this.reps = migrated.reps;
+      this.lapses = migrated.lapses;
+      this.lastReviewAt = migrated.lastReviewAt;
+    }
+  }
   final String id;
   String front, back, subject, deck;
 
@@ -1684,22 +1728,60 @@ class Flashcard {
   String? audioPath;
   int correctCount, wrongCount;
 
-  /// Leitner box 0..4; review interval grows with the box.
+  /// Leitner box 0..4, kept in sync with FSRS stability for older UI.
   int box;
   DateTime dueAt;
 
-  static const intervals = [0, 1, 3, 7, 16];
+  // --- FSRS-4.5 memory state (see services/fsrs.dart) ---
+  /// Days until recall probability falls to 90%. 0 = new card.
+  late double stability;
 
-  void grade(bool correct) {
-    if (correct) {
-      correctCount++;
-      box = math.min(box + 1, intervals.length - 1);
-    } else {
+  /// 1 (easiest) .. 10 (hardest); 0 when never reviewed.
+  late double difficulty;
+  late int reps;
+  late int lapses;
+  late DateTime? lastReviewAt;
+
+  static const intervals = [0, 1, 3, 7, 16];
+  static const _scheduler = FsrsScheduler();
+
+  FsrsState get fsrsState => FsrsState(
+    stability: stability,
+    difficulty: difficulty,
+    reps: reps,
+    lapses: lapses,
+    lastReviewAt: lastReviewAt,
+  );
+
+  /// Current recall probability 0..1 (1 for a new card).
+  double retrievability({DateTime? now}) =>
+      _scheduler.retrievabilityAt(fsrsState, now ?? DateTime.now());
+
+  /// Interval each of the 4 ratings would schedule (for button labels).
+  Map<FsrsRating, Duration> previewIntervals({DateTime? now}) =>
+      _scheduler.previewIntervals(fsrsState, now: now);
+
+  /// Grade with the 4-level FSRS rating.
+  void gradeRating(FsrsRating rating, {DateTime? now}) {
+    final result = _scheduler.review(fsrsState, rating, now: now);
+    stability = result.state.stability;
+    difficulty = result.state.difficulty;
+    reps = result.state.reps;
+    lapses = result.state.lapses;
+    lastReviewAt = result.state.lastReviewAt;
+    dueAt = result.dueAt;
+    box = FsrsScheduler.boxForStability(stability, rating);
+    if (rating == FsrsRating.again) {
       wrongCount++;
-      box = 0;
+    } else {
+      correctCount++;
     }
-    dueAt = DateTime.now().add(Duration(days: intervals[box]));
   }
+
+  /// Legacy 2-level grading, kept for choice/fill cards and old callers.
+  /// Correct maps to [FsrsRating.good], wrong to [FsrsRating.again].
+  void grade(bool correct) =>
+      gradeRating(correct ? FsrsRating.good : FsrsRating.again);
 
   bool get isDue => !dueAt.isAfter(DateTime.now());
   double get accuracy {
@@ -1719,6 +1801,11 @@ class Flashcard {
     'dueAt': dueAt.toIso8601String(),
     'kind': kind,
     'choices': choices,
+    'stability': stability,
+    'difficulty': difficulty,
+    'reps': reps,
+    'lapses': lapses,
+    if (lastReviewAt != null) 'lastReviewAt': lastReviewAt!.toIso8601String(),
     if (imagePath != null) 'imagePath': imagePath,
     if (audioPath != null) 'audioPath': audioPath,
   };
@@ -1736,6 +1823,12 @@ class Flashcard {
     choices: ((j['choices'] as List?) ?? []).map((e) => '$e').toList(),
     imagePath: j['imagePath'] as String?,
     audioPath: j['audioPath'] as String?,
+    // Absent in pre-FSRS JSON -> null -> migrated from box in constructor.
+    stability: (j['stability'] as num?)?.toDouble(),
+    difficulty: (j['difficulty'] as num?)?.toDouble(),
+    reps: (j['reps'] as num?)?.toInt(),
+    lapses: (j['lapses'] as num?)?.toInt(),
+    lastReviewAt: DateTime.tryParse(j['lastReviewAt'] as String? ?? ''),
   );
 }
 
@@ -1819,6 +1912,11 @@ class AppSettings {
     List<String>? quickTools,
     List<CustomStamp>? customStamps,
     this.kanjiWeakJson,
+    this.beautifyStrength = 0.7,
+    this.beautifyTargetHeight,
+    this.beautifySpacing = 1.0,
+    this.beautifyLinePitch = 1.0,
+    this.inkLanguageTag = 'ja',
   }) : customPaperDesigns = customPaperDesigns ?? [],
        favoritePapers = favoritePapers ?? [],
        recentPapers = recentPapers ?? [],
@@ -1918,6 +2016,17 @@ class AppSettings {
   /// Null in older saves; treated as empty.
   String? kanjiWeakJson;
 
+  /// Beautiful-handwriting correction defaults (see ink/beautify.dart).
+  double beautifyStrength;
+
+  /// Target character height; null = median of the selection.
+  double? beautifyTargetHeight;
+  double beautifySpacing;
+  double beautifyLinePitch;
+
+  /// Last handwriting-recognition language ('ja' / 'en-US' / 'digits').
+  String inkLanguageTag;
+
   /// Record a paper template as recently used (most recent first).
   void touchRecentPaper(PaperTemplate paper) {
     recentPapers.remove(paper.name);
@@ -1976,6 +2085,12 @@ class AppSettings {
     'quickTools': quickTools,
     'customStamps': customStamps.map((e) => e.toJson()).toList(),
     if (kanjiWeakJson != null) 'kanjiWeakJson': kanjiWeakJson,
+    'beautifyStrength': beautifyStrength,
+    if (beautifyTargetHeight != null)
+      'beautifyTargetHeight': beautifyTargetHeight,
+    'beautifySpacing': beautifySpacing,
+    'beautifyLinePitch': beautifyLinePitch,
+    'inkLanguageTag': inkLanguageTag,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -2044,6 +2159,16 @@ class AppSettings {
         .map((e) => CustomStamp.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     kanjiWeakJson: j['kanjiWeakJson'] as String?,
+    beautifyStrength: ((j['beautifyStrength'] as num?)?.toDouble() ?? 0.7)
+        .clamp(0.0, 1.0),
+    beautifyTargetHeight: (j['beautifyTargetHeight'] as num?)?.toDouble(),
+    beautifySpacing: ((j['beautifySpacing'] as num?)?.toDouble() ?? 1.0).clamp(
+      0.2,
+      3.0,
+    ),
+    beautifyLinePitch: ((j['beautifyLinePitch'] as num?)?.toDouble() ?? 1.0)
+        .clamp(0.5, 3.0),
+    inkLanguageTag: j['inkLanguageTag'] as String? ?? 'ja',
   );
 }
 
