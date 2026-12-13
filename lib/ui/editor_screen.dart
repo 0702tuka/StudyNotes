@@ -685,9 +685,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   }
                   return ClipRect(
                     child: Container(
-                      color: Theme.of(context).brightness == Brightness.dark
-                          ? const Color(0xFF1C1E24)
-                          : const Color(0xFFE8EAF0),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors:
+                              Theme.of(context).brightness == Brightness.dark
+                              ? const [Color(0xFF1C1E24), Color(0xFF14161C)]
+                              : [
+                                  Theme.of(context).colorScheme.primaryContainer
+                                      .withValues(alpha: 0.55),
+                                  Theme.of(context).scaffoldBackgroundColor,
+                                  Theme.of(context)
+                                      .colorScheme
+                                      .tertiaryContainer
+                                      .withValues(alpha: 0.45),
+                                ],
+                        ),
+                      ),
                       child: Listener(
                         behavior: HitTestBehavior.opaque,
                         onPointerDown: _onDown,
@@ -725,17 +740,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                                       Positioned.fill(
                                         child: DecoratedBox(
                                           decoration: BoxDecoration(
+                                            borderRadius: BorderRadius.circular(
+                                              10 / _scale,
+                                            ),
                                             boxShadow: [
                                               BoxShadow(
                                                 color: Colors.black.withValues(
-                                                  alpha: 0.18,
+                                                  alpha: 0.22,
                                                 ),
-                                                blurRadius: 18 / _scale,
-                                                offset: Offset(0, 4 / _scale),
+                                                blurRadius: 28 / _scale,
+                                                offset: Offset(0, 8 / _scale),
                                               ),
                                             ],
                                           ),
-                                          child: _pageSurface(page),
+                                          child: ClipRRect(
+                                            borderRadius: BorderRadius.circular(
+                                              10 / _scale,
+                                            ),
+                                            child: _pageSurface(page),
+                                          ),
                                         ),
                                       ),
                                       for (final img in page.images)
@@ -861,14 +884,62 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   }
 
   Widget _toolbar(bool wide) {
-    Widget toolBtn(Tool t, IconData icon, String tip) => IconButton(
-      tooltip: tip,
-      isSelected: _tool == t,
-      icon: Icon(icon),
-      onPressed: () => setState(() => _tool = t),
-    );
-    return Material(
-      elevation: 1,
+    Widget toolBtn(Tool t, IconData icon, String tip) {
+      final selected = _tool == t;
+      final scheme = Theme.of(context).colorScheme;
+      return Tooltip(
+        message: tip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(999),
+          onTap: () => setState(() => _tool = t),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            width: 42,
+            height: 42,
+            margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: selected
+                  ? LinearGradient(
+                      colors: [scheme.primary, scheme.tertiary],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    )
+                  : null,
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: scheme.primary.withValues(alpha: 0.4),
+                        blurRadius: 10,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Icon(
+              icon,
+              size: 21,
+              color: selected ? Colors.white : scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color,
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.10),
+            blurRadius: 18,
+            offset: const Offset(0, 6),
+          ),
+        ],
+      ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
         child: Row(
@@ -925,8 +996,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   }
                 }),
                 child: Container(
-                  width: 24,
-                  height: 24,
+                  width: _color == c ? 28 : 24,
+                  height: _color == c ? 28 : 24,
                   margin: const EdgeInsets.symmetric(horizontal: 2),
                   decoration: BoxDecoration(
                     color: Color(c),
