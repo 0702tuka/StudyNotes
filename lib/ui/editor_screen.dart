@@ -27,12 +27,14 @@ import '../models/page_ops.dart';
 import '../services/storage.dart';
 import '../services/library_provider.dart';
 import '../services/mlkit_service.dart';
+import '../services/object_links.dart';
 import '../services/pdf_service.dart';
 import '../services/romaji.dart';
 import '../services/spellcheck.dart';
 import '../services/pencilkit.dart';
 import 'calculator.dart';
 import 'drafting_tools.dart';
+import 'math_drill_screen.dart';
 import 'math_editor.dart';
 import 'mlkit_models_screen.dart';
 import 'text_tools_dialog.dart';
@@ -2434,6 +2436,61 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                                                               ),
                                                             ),
                                                           ),
+                                                        if (_objectMode)
+                                                          for (final t
+                                                              in page
+                                                                  .partialTemplates)
+                                                            if (!t.fixed)
+                                                              Positioned(
+                                                                left: t.x,
+                                                                top: t.y,
+                                                                width: t.width,
+                                                                height:
+                                                                    t.height,
+                                                                child: GestureDetector(
+                                                                  behavior:
+                                                                      HitTestBehavior
+                                                                          .opaque,
+                                                                  onPanUpdate: (d) {
+                                                                    t.x += d
+                                                                        .delta
+                                                                        .dx;
+                                                                    t.y += d
+                                                                        .delta
+                                                                        .dy;
+                                                                    _tick
+                                                                        .value++;
+                                                                    setState(
+                                                                      () {},
+                                                                    );
+                                                                  },
+                                                                  onPanEnd: (
+                                                                    _,
+                                                                  ) => _changed(),
+                                                                  child: Container(
+                                                                    decoration: BoxDecoration(
+                                                                      border: Border.all(
+                                                                        color: const Color(
+                                                                          0xFF4C7DD9,
+                                                                        ),
+                                                                        width:
+                                                                            1.5,
+                                                                      ),
+                                                                    ),
+                                                                    alignment:
+                                                                        Alignment
+                                                                            .topLeft,
+                                                                    child: const Icon(
+                                                                      Icons
+                                                                          .open_with,
+                                                                      size: 18,
+                                                                      color: Color(
+                                                                        0xFF4C7DD9,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
                                                         for (final o
                                                             in page.objects)
                                                           _dynamicObjectWidget(
@@ -3476,32 +3533,35 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ref.read(libraryProvider)?.settings.redSheetColor ?? 0xFFE05252;
         // Static layer only: the live stroke is painted by
         // LiveInkPainter above, so drawing never repaints this surface.
-        PagePainter make({ui.Image? pdf, ui.Image? tpl}) => PagePainter(
-          page: page,
-          visibleRect: (_note?.isInfinite ?? false) && _viewport != Size.zero
-              ? Rect.fromLTWH(
-                  ((-_offset.dx / _scale) / 1000).floor() * 1000,
-                  ((-_offset.dy / _scale) / 1000).floor() * 1000,
-                  _viewport.width / _scale + 2000,
-                  _viewport.height / _scale + 2000,
-                )
-              : null,
-          pdfImage: pdf,
-          templateImage: tpl,
-          selectedStrokeIds: _selected,
-          redSheet: _redSheet,
-          revealedIds: _revealed,
-          hideColorValue: hideColor,
-          highlightedStrokeIds: _syncHighlighted,
-          hiddenLayerKinds: _hiddenLayerKinds,
-          dimLayerKinds: _dimLayerKinds,
-          compareStrokes: _compareAttemptId == null
-              ? const []
-              : page.answerAttempts
-                    .where((a) => a.id == _compareAttemptId)
-                    .expand((a) => a.strokes)
-                    .toList(),
-        );
+        PagePainter make({ui.Image? pdf, ui.Image? tpl, ui.Image? bg}) =>
+            PagePainter(
+              page: page,
+              visibleRect:
+                  (_note?.isInfinite ?? false) && _viewport != Size.zero
+                  ? Rect.fromLTWH(
+                      ((-_offset.dx / _scale) / 1000).floor() * 1000,
+                      ((-_offset.dy / _scale) / 1000).floor() * 1000,
+                      _viewport.width / _scale + 2000,
+                      _viewport.height / _scale + 2000,
+                    )
+                  : null,
+              pdfImage: pdf,
+              templateImage: tpl,
+              customBgImage: bg,
+              selectedStrokeIds: _selected,
+              redSheet: _redSheet,
+              revealedIds: _revealed,
+              hideColorValue: hideColor,
+              highlightedStrokeIds: _syncHighlighted,
+              hiddenLayerKinds: _hiddenLayerKinds,
+              dimLayerKinds: _dimLayerKinds,
+              compareStrokes: _compareAttemptId == null
+                  ? const []
+                  : page.answerAttempts
+                        .where((a) => a.id == _compareAttemptId)
+                        .expand((a) => a.strokes)
+                        .toList(),
+            );
         if (page.isPdf) {
           return FutureBuilder<ui.Image?>(
             future: PdfService.renderPage(
@@ -3534,6 +3594,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             builder: (ctx, snap) => RepaintBoundary(
               child: CustomPaint(
                 painter: make(tpl: snap.data),
+                size: Size.infinite,
+              ),
+            ),
+          );
+        }
+        final bgPath = page.customDesign?.backgroundImagePath;
+        if (bgPath != null) {
+          return FutureBuilder<ui.Image?>(
+            future: _decodeImageFile(bgPath),
+            builder: (ctx, snap) => RepaintBoundary(
+              child: CustomPaint(
+                painter: make(bg: snap.data),
                 size: Size.infinite,
               ),
             ),

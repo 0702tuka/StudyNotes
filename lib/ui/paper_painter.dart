@@ -1141,6 +1141,7 @@ class PagePainter extends CustomPainter {
     this.revealedIds = const {},
     this.hideColorValue = 0xFFE05252,
     this.templateImage,
+    this.customBgImage,
     this.highlightedStrokeIds = const {},
     this.visibleRect,
     this.hiddenLayerKinds = const {},
@@ -1163,6 +1164,9 @@ class PagePainter extends CustomPainter {
 
   /// Custom template background image (already decoded/rendered).
   final ui.Image? templateImage;
+
+  /// Background image of a custom paper design, if any.
+  final ui.Image? customBgImage;
 
   /// Strokes highlighted during recording-synced playback.
   final Set<String> highlightedStrokeIds;
@@ -1347,7 +1351,12 @@ class PagePainter extends CustomPainter {
           Paint()..filterQuality = FilterQuality.medium,
         );
       } else if (page.customDesign != null) {
-        paintCustomDesign(canvas, full, page.customDesign!);
+        paintCustomDesign(
+          canvas,
+          full,
+          page.customDesign!,
+          image: customBgImage,
+        );
       } else {
         paintPaper(
           canvas,
@@ -1658,8 +1667,24 @@ void _paintGlyph(
 
 /// Paint a user-designed paper (カスタム用紙メーカー) inside [rect]:
 /// base pattern + optional overlay pattern, heading, table and fields.
-void paintCustomDesign(Canvas canvas, Rect rect, CustomPaperDesign design) {
+void paintCustomDesign(
+  Canvas canvas,
+  Rect rect,
+  CustomPaperDesign design, {
+  ui.Image? image,
+}) {
   canvas.drawRect(rect, Paint()..color = Color(design.paperColorValue));
+  if (image != null) {
+    canvas.save();
+    canvas.clipRect(rect);
+    canvas.drawImageRect(
+      image,
+      Rect.fromLTWH(0, 0, image.width.toDouble(), image.height.toDouble()),
+      rect,
+      Paint()..filterQuality = FilterQuality.medium,
+    );
+    canvas.restore();
+  }
   void pattern(String kind, double spacing, Color color) {
     if (kind == 'none' || spacing <= 0) return;
     final paint = Paint()

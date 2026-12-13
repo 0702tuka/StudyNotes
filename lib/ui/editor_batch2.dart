@@ -466,7 +466,11 @@ extension _EditorBatch2 on _EditorScreenState {
         final cleaned = Map<String, dynamic>.from(data)..remove('kind');
         cleaned['title'] ??= DynamicObject.kindLabel(insertKind);
         if (existing != null) {
+          final linkId = existing.data['linkId'];
           existing.data = cleaned;
+          if (linkId != null) existing.data['linkId'] = linkId;
+          final note = _note;
+          if (note != null) propagateObjectLinks(note, existing);
         } else {
           final offset = (_page.objects.length % 5) * 28.0;
           _page.objects.add(
@@ -652,6 +656,8 @@ extension _EditorBatch2 on _EditorScreenState {
       default:
         o.data['body'] = bodyC.text;
     }
+    final note = _note;
+    if (note != null) propagateObjectLinks(note, o);
     setState(() {});
     _changed();
   }
@@ -673,6 +679,11 @@ extension _EditorBatch2 on _EditorScreenState {
               ('back', '背面へ'),
               ('lock', o.locked ? 'ロック解除' : 'ロック'),
               ('layer', 'レイヤー移動'),
+              (
+                'link',
+                o.data['linkId'] == null ? '同期リンクを作成（ページ間連携）' : '同期リンクを解除',
+              ),
+              ('linkDuplicate', '連携した複製を作る'),
               ('delete', '削除'),
             ])
               ListTile(
@@ -712,6 +723,18 @@ extension _EditorBatch2 on _EditorScreenState {
         o.locked = !o.locked;
       case 'layer':
         await _moveObjectToLayer(o);
+      case 'link':
+        if (o.data['linkId'] == null) {
+          ensureLinkId(o);
+        } else {
+          unlinkObject(o);
+        }
+      case 'linkDuplicate':
+        ensureLinkId(o);
+        final linked = o.copy(freshId: true)
+          ..x += 32
+          ..y += 32;
+        _page.objects.add(linked);
       case 'delete':
         _page.objects.remove(o);
         _selectedObjects.remove(o.id);
@@ -998,11 +1021,22 @@ extension _EditorBatch2 on _EditorScreenState {
     ];
     return switch (_selectionKind) {
       'math' => [
+        ('recognize', '手書き認識してテキスト化', Icons.draw_outlined),
         ('mathEditor', '数式エディターで編集', Icons.functions),
         ('calculator', '計算機を開く', Icons.calculate_outlined),
+        ('mathDrill', '類題を生成', Icons.quiz_outlined),
         ...base,
       ],
-      'english' || 'japanese' => [
+      'english' => [
+        ('recognize', '手書き認識してテキスト化', Icons.draw_outlined),
+        ('textTools', '辞書・スペル・読み上げ', Icons.menu_book_outlined),
+        ('card', '暗記カード作成', Icons.style_outlined),
+        ('chatgpt', 'ChatGPTで調べる（コピー）', Icons.chat_bubble_outline),
+        ...base,
+      ],
+      'japanese' => [
+        ('recognize', '手書き認識してテキスト化', Icons.draw_outlined),
+        ('textTools', '漢字検索・読み・書き順', Icons.translate_outlined),
         ('card', '暗記カード作成', Icons.style_outlined),
         ('chatgpt', 'ChatGPTで調べる（コピー）', Icons.chat_bubble_outline),
         ...base,
@@ -1162,6 +1196,15 @@ extension _EditorBatch2 on _EditorScreenState {
           _selected.clear();
           _selectedObjects.clear();
         });
+      case 'recognize':
+        await _recognizeSelection(beautiful: false);
+      case 'textTools':
+        await _selectionTextTools();
+      case 'mathDrill':
+        await Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const MathDrillScreen()),
+        );
       case 'mathEditor':
         await _insertMath();
       case 'calculator':
