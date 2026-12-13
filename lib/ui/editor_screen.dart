@@ -57,6 +57,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   PenType _pen = PenType.ball;
   int _color = penPalette.first;
   double _width = 2.5;
+  double _opacity = 1.0;
   double _eraserRadius = 18;
   ShapeKind _shape = ShapeKind.line;
   bool _redSheet = false;
@@ -193,7 +194,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         _livePoints = [cp];
         _liveStroke = Stroke(
           pen: _pen,
-          colorValue: _color,
+          colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
           width: _width,
           points: _livePoints!,
         );
@@ -217,7 +218,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         _livePoints = [cp, cp];
         _liveStroke = Stroke(
           pen: _pen,
-          colorValue: _color,
+          colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
           width: _width,
           points: _livePoints!,
         );
@@ -326,7 +327,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _livePoints = _shapePoints(_shapeStart!, Offset(cp.x, cp.y));
       _liveStroke = Stroke(
         pen: _pen,
-        colorValue: _color,
+        colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
         width: _width,
         points: _livePoints!,
       );
@@ -419,7 +420,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           pts = recognizeShape(_livePoints!) ?? pts;
         }
         _page.strokes.add(
-          Stroke(pen: _pen, colorValue: _color, width: _width, points: pts),
+          Stroke(
+            pen: _pen,
+            colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
+            width: _width,
+            points: pts,
+          ),
         );
         _changed();
       }
@@ -513,7 +519,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             y: cp.y,
             text: controller.text,
             size: size,
-            colorValue: _color,
+            colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
             bold: bold,
           ),
         );
@@ -588,7 +594,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          title: Text(note.title, overflow: TextOverflow.ellipsis),
+          backgroundColor: Theme.of(context).colorScheme.primary,
+          foregroundColor: Colors.white,
+          title: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.18),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              note.title,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
           actions: [
             IconButton(
               tooltip: '元に戻す',
@@ -883,6 +906,223 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  /// Pen settings panel like CollaNote/Goodnotes: pen cards with wave
+  /// preview, color grid, width and opacity sliders.
+  Future<void> _penSettingsSheet() async {
+    const colors = [
+      0xFF000000,
+      0xFF37474F,
+      0xFF8A93A6,
+      0xFFD32F2F,
+      0xFFF44336,
+      0xFFFF7043,
+      0xFFF2A93B,
+      0xFFFFCA28,
+      0xFFFFD93B,
+      0xFF9CCC65,
+      0xFF3FA46A,
+      0xFF26A6A0,
+      0xFF2E9BE6,
+      0xFF1565C0,
+      0xFF5C6BC0,
+      0xFF7B61C9,
+      0xFFAB47BC,
+      0xFFEC407A,
+      0xFFEF7AA0,
+      0xFF8D6E63,
+      0xFF6D4C41,
+      0xFFFFFFFF,
+      0xFFF5F0E6,
+      0xFFFFF3E0,
+    ];
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          void apply(void Function() fn) {
+            setLocal(fn);
+            setState(() {});
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Text(
+                        'ペンの設定',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const Spacer(),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('完了'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    height: 104,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      children: [
+                        for (final pen in PenType.values)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 10),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () => apply(() {
+                                _pen = pen;
+                                _tool = Tool.pen;
+                                if (pen == PenType.highlighter &&
+                                    _color == penPalette.first) {
+                                  _color = 0xFFFFD93B;
+                                }
+                              }),
+                              child: Container(
+                                width: 86,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                    color: _pen == pen
+                                        ? Theme.of(ctx).colorScheme.primary
+                                        : Colors.black12,
+                                    width: _pen == pen ? 2.5 : 1,
+                                  ),
+                                ),
+                                child: Column(
+                                  children: [
+                                    Expanded(
+                                      child: CustomPaint(
+                                        painter: _WavePainter(
+                                          Color(_color),
+                                          pen,
+                                        ),
+                                        size: const Size(86, 64),
+                                      ),
+                                    ),
+                                    Container(
+                                      width: double.infinity,
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: _pen == pen
+                                            ? Theme.of(ctx).colorScheme.primary
+                                            : Theme.of(ctx)
+                                                  .colorScheme
+                                                  .primaryContainer,
+                                        borderRadius:
+                                            const BorderRadius.vertical(
+                                              bottom: Radius.circular(15),
+                                            ),
+                                      ),
+                                      child: Text(
+                                        pen.label,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700,
+                                          color: _pen == pen
+                                              ? Colors.white
+                                              : Theme.of(ctx)
+                                                    .colorScheme
+                                                    .onPrimaryContainer,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: [
+                      for (final c in colors)
+                        InkWell(
+                          onTap: () => apply(() => _color = c),
+                          child: Container(
+                            width: 38,
+                            height: 38,
+                            decoration: BoxDecoration(
+                              color: Color(c),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.black12),
+                            ),
+                            child: _color == c
+                                ? Icon(
+                                    Icons.check,
+                                    size: 18,
+                                    color: Color(c).computeLuminance() > 0.6
+                                        ? Colors.black
+                                        : Colors.white,
+                                  )
+                                : null,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const SizedBox(width: 52, child: Text('幅')),
+                      Expanded(
+                        child: Slider(
+                          value: _width,
+                          min: 0.8,
+                          max: 14,
+                          onChanged: (v) => apply(() => _width = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 44,
+                        child: Text(_width.toStringAsFixed(1)),
+                      ),
+                    ],
+                  ),
+                  Row(
+                    children: [
+                      const SizedBox(width: 52, child: Text('透明度')),
+                      Expanded(
+                        child: Slider(
+                          value: _opacity,
+                          min: 0.1,
+                          max: 1.0,
+                          onChanged: (v) => apply(() => _opacity = v),
+                        ),
+                      ),
+                      SizedBox(
+                        width: 44,
+                        child: Text('${(_opacity * 100).round()}%'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   Widget _toolbar(bool wide) {
     Widget toolBtn(Tool t, IconData icon, String tip) {
       final selected = _tool == t;
@@ -945,22 +1185,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         child: Row(
           children: [
             toolBtn(Tool.pen, Icons.edit, 'ペン'),
-            PopupMenuButton<PenType>(
-              tooltip: 'ペンの種類：${_pen.label}',
-              initialValue: _pen,
-              onSelected: (p) => setState(() {
-                _pen = p;
-                _tool = Tool.pen;
-                if (p == PenType.highlighter && _color == penPalette.first) {
-                  _color = 0xFFFFD93B;
-                }
-              }),
-              itemBuilder: (_) => PenType.values
-                  .map((p) => PopupMenuItem(value: p, child: Text(p.label)))
-                  .toList(),
+            InkWell(
+              borderRadius: BorderRadius.circular(999),
+              onTap: _penSettingsSheet,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Text(_pen.label, style: const TextStyle(fontSize: 13)),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_pen.label, style: const TextStyle(fontSize: 13)),
+                    const Icon(Icons.arrow_drop_down, size: 18),
+                  ],
+                ),
               ),
             ),
             toolBtn(Tool.eraser, Icons.auto_fix_off, '部分消しゴム'),
@@ -2116,4 +2355,44 @@ class _ThumbPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_ThumbPainter old) => true;
+}
+
+/// Wave preview for pen type cards.
+class _WavePainter extends CustomPainter {
+  _WavePainter(this.color, this.pen);
+  final Color color;
+  final PenType pen;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()
+      ..color = pen == PenType.highlighter
+          ? color.withValues(alpha: 0.45)
+          : color
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = switch (pen) {
+        PenType.ball => 3,
+        PenType.fountain => 4,
+        PenType.pencil => 2,
+        PenType.mechanical => 1.6,
+        PenType.brush => 6,
+        PenType.highlighter => 10,
+      };
+    final path = Path();
+    for (var i = 0; i <= 40; i++) {
+      final t = i / 40;
+      final x = 8 + (size.width - 16) * t;
+      final y = size.height / 2 + math.sin(t * 6.28) * size.height * 0.28;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(_WavePainter old) => old.color != color || old.pen != pen;
 }
