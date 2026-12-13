@@ -58,19 +58,33 @@ List<InkPoint> thinPoints(List<InkPoint> pts, {double minDistance = 0.6}) {
 double strokeWidthFor(PenType pen, double width, double pressure) {
   final base = width * pen.widthMultiplier;
   if (!pen.pressureSensitive) return base;
-  // Fountain/brush: light touch = hairline, firm press = full width.
-  final f = pen == PenType.brush
-      ? 0.25 + 1.5 * pressure
-      : 0.45 + 0.9 * pressure;
-  return math.max(0.4, base * f);
+  // Strong contrast: fountain goes hairline→broad, brush even more so.
+  final f = switch (pen) {
+    PenType.brush => 0.12 + 1.9 * pressure,
+    PenType.fountain => 0.22 + 1.55 * pressure,
+    _ => 0.55 + 0.75 * pressure, // pencil
+  };
+  return math.max(0.35, base * f);
+}
+
+/// Segment speed in canvas units per millisecond (0 when untimed).
+double _segmentSpeed(InkPoint a, InkPoint b) {
+  final dt = b.t - a.t;
+  if (dt <= 0) return 0;
+  return a.distanceTo(b) / dt;
 }
 
 double strokeWidthAt(Stroke s, InkPoint p) =>
     strokeWidthFor(s.pen, s.width, p.pressure);
 
-/// Paint one stroke. Pressure-sensitive pens are drawn as per-segment lines
-/// with round caps; constant-width pens use a single smooth path.
-void paintStroke(Canvas canvas, Stroke s) {
+/// Paint one stroke. Each pen has a distinct character:
+/// ball = even smooth line, fountain = pressure width + ink density,
+/// pencil = graphite grain, mechanical = fine even line,
+/// brush = tapered entry/exit with pressure+speed width,
+/// highlighter = wide translucent square-edged band.
+/// [fast] is for the live stroke while drawing: skips grain/texture so
+/// the pen tip never lags; the committed stroke paints full quality.
+void paintStroke(Canvas canvas, Stroke s, {bool fast = false}) {
   if (s.points.isEmpty) return;
   final base = Color(s.colorValue);
   final color = base.withValues(alpha: base.a * s.pen.opacity);
@@ -82,6 +96,9 @@ void paintStroke(Canvas canvas, Stroke s) {
     ..isAntiAlias = true;
   if (s.pen == PenType.highlighter) {
     paint.blendMode = BlendMode.multiply;
+    // Square-edged band like a real marker chisel tip.
+    paint.strokeCap = StrokeCap.butt;
+    paint.strokeJoin = StrokeJoin.miter;
   }
   final pts = s.points;
   if (pts.length == 1) {
@@ -103,19 +120,37 @@ void paintStroke(Canvas canvas, Stroke s) {
     canvas.drawPath(path, paint);
     return;
   }
-  if (s.pen == PenType.pencil) {
+  if (s.pen == PenType.pencil && !fast) {
     _paintPencil(canvas, s, base);
     return;
   }
   if (s.pen.pressureSensitive) {
-    for (var i = 0; i < pts.length - 1; i++) {
-      paint.strokeWidth =
-          (strokeWidthAt(s, pts[i]) + strokeWidthAt(s, pts[i + 1])) / 2;
-      canvas.drawLine(
-        Offset(pts[i].x, pts[i].y),
-        Offset(pts[i + 1].x, pts[i + 1].y),
-        paint,
-      );
+    final n = pts.length - 1;
+    for (var i = 0; i < n; i++) {
+      final a = pts[i], b = pts[i + 1];
+      var w = (strokeWidthAt(s, a) + strokeWidthAt(s, b)) / 2;
+      var alpha = base.a * s.pen.opacity;
+      if (s.pen == PenType.fountain) {
+        // Ink density: pale on light touch, deep when pressed/slow.
+        final pressure = (a.pressure + b.pressure) / 2;
+        final slow = (1 - _segmentSpeed(a, b) * 1.6).clamp(0.0, 1.0);
+        alpha *= 0.55 + 0.45 * math.max(pressure, slow * 0.8);
+      } else if (s.pen == PenType.brush) {
+        // 入り抜き: taper at both ends; fast strokes thin out.
+        final endTaper = math.min(
+          math.min(1.0, (i + 1) / 6),
+          math.min(1.0, (n - i) / 6),
+        );
+        final speedThin = (1 - _segmentSpeed(a, b) * 0.55).clamp(0.35, 1.0);
+        w *= (0.25 + 0.75 * endTaper) * speedThin;
+      } else if (s.pen == PenType.pencil && fast) {
+        // Live pencil: one translucent line, grain appears on commit.
+        alpha *= 0.55 + 0.45 * (a.pressure + b.pressure) / 2;
+      }
+      paint
+        ..color = base.withValues(alpha: alpha.clamp(0.0, 1.0))
+        ..strokeWidth = math.max(0.35, w);
+      canvas.drawLine(Offset(a.x, a.y), Offset(b.x, b.y), paint);
     }
     return;
   }

@@ -39,6 +39,9 @@ class LibraryNotifier extends Notifier<Library?> {
       recordings: lib.recordings,
       cardUnits: lib.cardUnits,
       cardSubjects: lib.cardSubjects,
+      templates: lib.templates,
+      alarms: lib.alarms,
+      dayLabels: lib.dayLabels,
       settings: lib.settings,
     );
     _debounce?.cancel();

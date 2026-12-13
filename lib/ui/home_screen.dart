@@ -8,6 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
+import 'alarm_screen.dart';
+import 'chatgpt_screen.dart';
 import 'analytics_screen.dart';
 import 'color_palette.dart';
 import 'cover_design.dart';
@@ -51,65 +53,88 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       _notesPage(lib, wide),
       const FlashcardsScreen(),
       const TimerScreen(),
+      const AlarmScreen(),
       const RecordingScreen(),
       const ExamScreen(),
       const AnalyticsScreen(),
+      const ChatGptScreen(),
       const SettingsScreen(),
     ];
     final bg = lib.settings.bgImagePath;
     final content = wide
         ? Row(
             children: [
-              NavigationRail(
-                selectedIndex: _tab,
-                onDestinationSelected: (i) => setState(() => _tab = i),
-                labelType: NavigationRailLabelType.all,
-                leading: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 16),
-                  child: ShaderMask(
-                    shaderCallback: (r) =>
-                        themeById(lib.settings.themeId).linearGradient
-                            .createShader(r),
-                    child: const Text(
-                      'StudyNotes',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        color: Colors.white,
+              // 9 destinations can overflow short windows; let the
+              // rail scroll instead of clipping.
+              LayoutBuilder(
+                builder: (ctx, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
+                    child: IntrinsicHeight(
+                      child: NavigationRail(
+                        selectedIndex: _tab,
+                        onDestinationSelected: (i) => setState(() => _tab = i),
+                        labelType: NavigationRailLabelType.all,
+                        leading: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: ShaderMask(
+                            shaderCallback: (r) =>
+                                themeById(lib.settings.themeId).linearGradient
+                                    .createShader(r),
+                            child: const Text(
+                              'StudyNotes',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w900,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ),
+                        ),
+                        destinations: const [
+                          NavigationRailDestination(
+                            icon: Icon(Icons.book_outlined),
+                            label: Text('ノート'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.style_outlined),
+                            label: Text('暗記カード'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.timer_outlined),
+                            label: Text('学習タイマー'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.alarm_outlined),
+                            label: Text('アラーム'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.mic_outlined),
+                            label: Text('録音'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.calendar_month_outlined),
+                            label: Text('カレンダー'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.insights_outlined),
+                            label: Text('分析'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.chat_bubble_outline),
+                            label: Text('ChatGPT'),
+                          ),
+                          NavigationRailDestination(
+                            icon: Icon(Icons.settings_outlined),
+                            label: Text('設定'),
+                          ),
+                        ],
                       ),
                     ),
                   ),
                 ),
-                destinations: const [
-                  NavigationRailDestination(
-                    icon: Icon(Icons.book_outlined),
-                    label: Text('ノート'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.style_outlined),
-                    label: Text('暗記カード'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.timer_outlined),
-                    label: Text('学習タイマー'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.mic_outlined),
-                    label: Text('録音'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.calendar_month_outlined),
-                    label: Text('カレンダー'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.insights_outlined),
-                    label: Text('分析'),
-                  ),
-                  NavigationRailDestination(
-                    icon: Icon(Icons.settings_outlined),
-                    label: Text('設定'),
-                  ),
-                ],
               ),
               const VerticalDivider(width: 1),
               Expanded(child: pages[_tab]),
@@ -154,6 +179,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   label: 'タイマー',
                 ),
                 NavigationDestination(
+                  icon: Icon(Icons.alarm_outlined),
+                  label: 'アラーム',
+                ),
+                NavigationDestination(
                   icon: Icon(Icons.mic_outlined),
                   label: '録音',
                 ),
@@ -164,6 +193,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 NavigationDestination(
                   icon: Icon(Icons.insights_outlined),
                   label: '分析',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline),
+                  label: 'ChatGPT',
                 ),
                 NavigationDestination(
                   icon: Icon(Icons.settings_outlined),
@@ -220,7 +253,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
           child: SearchBar(
-            hintText: 'ノート名・教科・タグ・テキストを検索',
+            hintText: 'ノート・暗記カード・録音を検索',
             leading: const Icon(Icons.search),
             onChanged: (v) => setState(() => _query = v.trim()),
           ),
@@ -288,7 +321,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ),
         Expanded(
-          child: notes.isEmpty
+          child: _query.isNotEmpty
+              ? _searchResults(lib, notes, wide)
+              : notes.isEmpty
               ? _emptyState()
               : GridView.builder(
                   padding: const EdgeInsets.all(16),
@@ -457,6 +492,133 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     if (_filter == _Filter.recent) notes = notes.take(20).toList();
     return notes;
   }
+
+  /// Flashcards matching the query in front/back/subject/deck (単元).
+  List<Flashcard> _cardHits(Library lib) {
+    final q = _query.toLowerCase();
+    return lib.cards
+        .where(
+          (c) =>
+              c.front.toLowerCase().contains(q) ||
+              c.back.toLowerCase().contains(q) ||
+              c.subject.toLowerCase().contains(q) ||
+              c.deck.toLowerCase().contains(q),
+        )
+        .toList();
+  }
+
+  /// Recordings matching the query in title.
+  List<Recording> _recordingHits(Library lib) {
+    final q = _query.toLowerCase();
+    return lib.recordings
+        .where((r) => r.title.toLowerCase().contains(q))
+        .toList();
+  }
+
+  Widget _sectionHeader(String title, int count) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 16, 16, 4),
+      child: Row(
+        children: [
+          Text(
+            title,
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(width: 8),
+          Text('$count 件', style: const TextStyle(color: Colors.grey)),
+        ],
+      ),
+    );
+  }
+
+  Widget _noHits() {
+    return const Padding(
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: Text('一致するものはありません', style: TextStyle(color: Colors.grey)),
+    );
+  }
+
+  /// Cross-search results: notes, flashcards and recordings, shown as
+  /// sections while a query is entered. Card/recording taps jump to
+  /// their tab (暗記カード = 1, 録音 = 3).
+  Widget _searchResults(Library lib, List<Note> notes, bool wide) {
+    final cards = _cardHits(lib);
+    final recordings = _recordingHits(lib);
+    return ListView(
+      padding: const EdgeInsets.only(bottom: 88),
+      children: [
+        _sectionHeader('ノート', notes.length),
+        if (notes.isEmpty)
+          _noHits()
+        else
+          GridView.builder(
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+              maxCrossAxisExtent: wide ? 240 : 200,
+              mainAxisExtent: 190,
+              crossAxisSpacing: 14,
+              mainAxisSpacing: 14,
+            ),
+            itemCount: notes.length,
+            itemBuilder: (ctx, i) => _noteCard(notes[i]),
+          ),
+        _sectionHeader('暗記カード', cards.length),
+        if (cards.isEmpty)
+          _noHits()
+        else
+          for (final c in cards.take(50))
+            Card(
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: ListTile(
+                leading: Icon(
+                  Icons.style_outlined,
+                  color: Color(subjectColors[c.subject] ?? 0xFF8A93A6),
+                ),
+                title: Text(
+                  c.front,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  '${c.back} ・ ${c.subject} / ${c.deck}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => setState(() => _tab = 1),
+              ),
+            ),
+        _sectionHeader('録音', recordings.length),
+        if (recordings.isEmpty)
+          _noHits()
+        else
+          for (final r in recordings.take(50))
+            Card(
+              margin: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+              child: ListTile(
+                leading: const Icon(Icons.mic_outlined),
+                title: Text(
+                  r.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(
+                  _recordingSubtitle(r),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => setState(() => _tab = 4),
+              ),
+            ),
+      ],
+    );
+  }
+
+  String _recordingSubtitle(Recording r) =>
+      '${r.createdAt.month}/${r.createdAt.day} ・ タイトルに一致';
 
   Widget _emptyState() {
     return Center(

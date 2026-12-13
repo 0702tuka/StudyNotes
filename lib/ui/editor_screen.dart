@@ -8,16 +8,19 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:audioplayers/audioplayers.dart';
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:record/record.dart';
 
 import '../ink/ink_engine.dart';
 import '../ink/viewport_transform.dart';
 import '../models/models.dart';
-import '../services/ai_service.dart';
 import '../services/library_provider.dart';
 import '../services/pdf_service.dart';
 import '../services/pencilkit.dart';
 import 'calculator.dart';
+import 'chatgpt_screen.dart';
 import 'color_palette.dart';
 import 'paper_painter.dart';
 import 'recording_actions.dart';
@@ -25,9 +28,19 @@ import 'ruler.dart';
 import 'pencilkit_screen.dart';
 import 'text_fonts.dart';
 
-enum Tool { pen, eraser, strokeEraser, lasso, shape, text, pan, laser }
+enum Tool { pen, eraser, strokeEraser, lasso, shape, text, pan, laser, mask }
 
-enum ShapeKind { line, rect, ellipse, arrow, triangle }
+enum ShapeKind {
+  line,
+  rect,
+  ellipse,
+  arrow,
+  triangle,
+  polygon,
+  table,
+  axes,
+  graph,
+}
 
 const penPalette = <int>[
   0xFF1A1A2E,
@@ -63,6 +76,9 @@ List<int> allPenColors() => allGroupedColors();
 class EditorScreen extends ConsumerStatefulWidget {
   const EditorScreen({super.key, required this.noteId});
   final String noteId;
+
+  /// Session-wide open-note tabs (note ids, in open order).
+  static final List<String> openTabs = [];
   @override
   ConsumerState<EditorScreen> createState() => _EditorScreenState();
 }
@@ -74,6 +90,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   void initState() {
     super.initState();
     _notifier = ref.read(libraryProvider.notifier);
+    if (!EditorScreen.openTabs.contains(widget.noteId)) {
+      EditorScreen.openTabs.add(widget.noteId);
+    }
   }
 
   int _pageIndex = 0;
@@ -89,6 +108,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   final Set<String> _selected = {};
   final StrokeHistory _history = StrokeHistory();
   final ValueNotifier<int> _tick = ValueNotifier(0);
+
+  /// Live-stroke repaint only (separate from the cached page surface).
+  final ValueNotifier<int> _liveTick = ValueNotifier(0);
 
   // Viewport
   double _scale = 1;
@@ -118,7 +140,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   int _recordElapsed = 0;
   Timer? _recordTimer;
   DateTime? _recordStartedAt;
-  String? _lastRecordingId;
   bool _movingSelection = false;
   int? _activePointer;
   int? _panPointer;
@@ -129,6 +150,32 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Offset? _dragTextLastCanvas;
   InkPoint? _lastMovePoint;
   bool _erasing = false;
+
+  bool _sidebarOpen = false;
+  // Mini study timer inside the editor.
+  int _miniSeconds = 0;
+  bool _miniRunning = false;
+  Timer? _miniTimer;
+  DateTime? _miniStartedAt;
+  // Polygon tool vertices in progress.
+  final List<InkPoint> _polygonPoints = [];
+  int _tableRows = 4;
+  int _tableCols = 3;
+  // Mask tool drag start.
+  Offset? _maskStart;
+  // Lasso clipboard / paste-at-tap.
+  List<Stroke> _clipboard = [];
+  bool _pastePending = false;
+  // Recording sync: id assigned at record start so strokes can link.
+  String? _pendingRecordingId;
+  // Synced playback.
+  AudioPlayer? _syncPlayerInstance;
+  AudioPlayer get _syncPlayer => _syncPlayerInstance ??= AudioPlayer();
+  String? _syncRecordingId;
+  final Set<String> _syncHighlighted = {};
+  StreamSubscription<Duration>? _syncSub;
+  Offset? _panDownLocal;
+  Stroke? _tapStroke;
 
   // Ruler (screen coordinates; null center = not placed yet).
   bool _rulerVisible = false;
@@ -394,13 +441,23 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (finger &&
         !settings.fingerDraws &&
         _tool != Tool.text &&
-        _tool != Tool.shape) {
+        _tool != Tool.shape &&
+        _tool != Tool.mask) {
       _panPointer = e.pointer;
       _activePointer = e.pointer;
       _lastPanLocal = e.localPosition;
       return;
     }
     if (_tool == Tool.pan) {
+      _panDownLocal = e.localPosition;
+      _tapStroke = null;
+      for (final st in _page.strokes) {
+        if (st.recordingId != null &&
+            st.distanceToPoint(cp) < 16 / _scale + 6) {
+          _tapStroke = st;
+          break;
+        }
+      }
       final hit = _textAt(cp);
       _activePointer = e.pointer;
       if (hit != null) {
@@ -415,16 +472,26 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
 
     if (_redSheet) {
-      // Tap a hidden red stroke/text to reveal it.
+      // Tap a mask / hidden stroke / text to reveal it.
+      for (final m in _page.masks) {
+        if (cp.x >= m.x &&
+            cp.x <= m.x + m.width &&
+            cp.y >= m.y &&
+            cp.y <= m.y + m.height) {
+          setState(() => _revealed.add(m.id));
+          return;
+        }
+      }
       for (final s in _page.strokes) {
-        if (PagePainter.isReddish(s.colorValue) &&
+        if (PagePainter.isHiddenColor(s.colorValue, settings.redSheetColor) &&
             s.distanceToPoint(cp) < 24 / _scale + 10) {
           setState(() => _revealed.add(s.id));
           return;
         }
       }
       for (final t in _page.texts) {
-        if (PagePainter.isReddish(t.colorValue) && _textAt(cp) == t) {
+        if (PagePainter.isHiddenColor(t.colorValue, settings.redSheetColor) &&
+            _textAt(cp) == t) {
           setState(() => _revealed.add(t.id));
           return;
         }
@@ -432,7 +499,37 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return;
     }
 
+    // The ruler covers the paper: a stroke cannot start on its body.
+    // Only the snap zone along the top edge starts a (straight) line.
+    if (_rulerVisible &&
+        _viewport != Size.zero &&
+        (_tool == Tool.pen || _tool == Tool.laser || _tool == Tool.shape) &&
+        _ruler.containsPoint(e.localPosition) &&
+        _ruler.distanceToEdge(e.localPosition) >= 14) {
+      _cancelTextLongPress();
+      _activePointer = e.pointer;
+      return;
+    }
     _activePointer = e.pointer;
+    if (_pastePending && _clipboard.isNotEmpty) {
+      _pastePending = false;
+      _pasteClipboardAt(cp);
+      _tick.value++;
+      return;
+    }
+    if (_tool == Tool.shape && _shape == ShapeKind.polygon) {
+      _polygonPoints.add(cp);
+      _livePoints = [..._polygonPoints];
+      _liveStroke = Stroke(
+        pen: _pen,
+        colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
+        width: _width,
+        points: _livePoints!,
+        shape: true,
+      );
+      _liveTick.value++;
+      return;
+    }
     switch (_tool) {
       case Tool.pen:
       case Tool.laser:
@@ -476,10 +573,21 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         );
       case Tool.text:
         _tapText(cp);
+      case Tool.mask:
+        _maskStart = Offset(cp.x, cp.y);
+        _livePoints = [cp, cp];
+        _liveStroke = Stroke(
+          pen: PenType.highlighter,
+          colorValue: 0xFFF2C94C,
+          width: 2,
+          points: _livePoints!,
+          shape: true,
+        );
       case Tool.pan:
         break;
     }
     _tick.value++;
+    _liveTick.value++;
   }
 
   bool _insideSelection(InkPoint cp) {
@@ -527,15 +635,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     _page.texts.removeWhere(
       (t) => t.erasable && _textRect(t).inflate(r).contains(Offset(cp.x, cp.y)),
     );
+    _page.masks.removeWhere(
+      (m) => Rect.fromLTWH(
+        m.x,
+        m.y,
+        m.width,
+        m.height,
+      ).inflate(r).contains(Offset(cp.x, cp.y)),
+    );
     _tick.value++;
   }
 
   /// Laid-out bounds of a text box in canvas coordinates.
   Rect _textRect(TextItem t) {
+    final available = math.max(60.0, _page.canvasWidth - t.x);
     final tp = TextPainter(
-      text: TextSpan(text: t.text, style: textItemStyle(t)),
+      text: TextSpan(text: displayText(t), style: textItemStyle(t)),
       textDirection: TextDirection.ltr,
-    )..layout(maxWidth: math.max(60, _page.canvasWidth - t.x));
+      textAlign: textItemAlign(t),
+    )..layout(maxWidth: textBoxWidth(t, available));
     return Rect.fromLTWH(t.x, t.y, tp.width, tp.height);
   }
 
@@ -633,11 +751,28 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       return;
     }
     if (_lasso != null) {
-      _lasso!.add(cp);
-      _tick.value++;
+      // Thin lasso points; repaint only the live layer.
+      if (cp.distanceTo(_lasso!.last) >= 2 / _scale) {
+        _lasso!.add(cp);
+        _liveTick.value++;
+      }
       return;
     }
-    if (_tool == Tool.shape && _shapeStart != null) {
+    if (_tool == Tool.mask && _maskStart != null) {
+      _livePoints = _rectPoints(_maskStart!, Offset(cp.x, cp.y));
+      _liveStroke = Stroke(
+        pen: PenType.highlighter,
+        colorValue: 0xFFF2C94C,
+        width: 2,
+        points: _livePoints!,
+        shape: true,
+      );
+      _liveTick.value++;
+      return;
+    }
+    if (_tool == Tool.shape &&
+        _shapeStart != null &&
+        _shape != ShapeKind.polygon) {
       _livePoints = _shapePoints(_shapeStart!, Offset(cp.x, cp.y));
       _liveStroke = Stroke(
         pen: _pen,
@@ -646,7 +781,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         points: _livePoints!,
         shape: true,
       );
-      _tick.value++;
+      _liveTick.value++;
       return;
     }
     if (_livePoints != null) {
@@ -654,9 +789,142 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       final last = _livePoints!.last;
       if (point.distanceTo(last) >= 0.4 / _scale) {
         _livePoints!.add(point);
-        _tick.value++;
+        _liveTick.value++;
       }
     }
+  }
+
+  List<InkPoint> _rectPoints(Offset a, Offset b) {
+    InkPoint p(Offset o) => InkPoint(o.dx, o.dy);
+    return [p(a), p(Offset(b.dx, a.dy)), p(b), p(Offset(a.dx, b.dy)), p(a)];
+  }
+
+  /// Stroke paths for table / axes / graph shapes inside rect a-b.
+  List<List<InkPoint>> _complexShapePaths(Offset a, Offset b) {
+    final l = math.min(a.dx, b.dx), r = math.max(a.dx, b.dx);
+    final t = math.min(a.dy, b.dy), bot = math.max(a.dy, b.dy);
+    InkPoint p(double x, double y) => InkPoint(x, y);
+    final paths = <List<InkPoint>>[];
+    switch (_shape) {
+      case ShapeKind.table:
+        for (var i = 0; i <= _tableRows; i++) {
+          final y = t + (bot - t) * i / _tableRows;
+          paths.add([p(l, y), p(r, y)]);
+        }
+        for (var i = 0; i <= _tableCols; i++) {
+          final x = l + (r - l) * i / _tableCols;
+          paths.add([p(x, t), p(x, bot)]);
+        }
+      case ShapeKind.axes:
+      case ShapeKind.graph:
+        final ox = _shape == ShapeKind.graph ? l + (r - l) * 0.12 : (l + r) / 2;
+        final oy = _shape == ShapeKind.graph
+            ? bot - (bot - t) * 0.12
+            : (t + bot) / 2;
+        if (_shape == ShapeKind.graph) {
+          for (var i = 1; i < 5; i++) {
+            final x = ox + (r - ox) * i / 5;
+            final y = oy - (oy - t) * i / 5;
+            paths.add([p(x, t), p(x, oy)]);
+            paths.add([p(ox, y), p(r, y)]);
+          }
+        }
+        // Axes with arrowheads and tick marks.
+        paths.add([
+          p(l, oy),
+          p(r, oy),
+          p(r - 14, oy - 6),
+          p(r, oy),
+          p(r - 14, oy + 6),
+        ]);
+        paths.add([
+          p(ox, bot),
+          p(ox, t),
+          p(ox - 6, t + 14),
+          p(ox, t),
+          p(ox + 6, t + 14),
+        ]);
+        for (var i = 1; i <= 4; i++) {
+          final x = ox + (r - ox) * i / 5;
+          paths.add([p(x, oy - 5), p(x, oy + 5)]);
+          final y = oy - (oy - t) * i / 5;
+          paths.add([p(ox - 5, y), p(ox + 5, y)]);
+        }
+      default:
+        break;
+    }
+    return paths;
+  }
+
+  void _finishPolygon() {
+    if (_polygonPoints.length < 3) {
+      _polygonPoints.clear();
+      _liveStroke = null;
+      _livePoints = null;
+      _tick.value++;
+      return;
+    }
+    _history.push(_page.strokes, texts: _page.texts);
+    _page.strokes.add(
+      Stroke(
+        pen: _pen,
+        colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
+        width: _width,
+        points: [..._polygonPoints, _polygonPoints.first],
+        shape: true,
+        recordingId: _recording ? _pendingRecordingId : null,
+        recordingOffsetMs: _recording ? _recordElapsed * 1000 : null,
+      ),
+    );
+    _polygonPoints.clear();
+    _liveStroke = null;
+    _livePoints = null;
+    _changed();
+    setState(() {});
+  }
+
+  void _pasteClipboardAt(InkPoint center) {
+    if (_clipboard.isEmpty) return;
+    var l = double.infinity, t = double.infinity;
+    var r = -double.infinity, b = -double.infinity;
+    for (final s in _clipboard) {
+      final bd = s.bounds;
+      l = math.min(l, bd.left);
+      t = math.min(t, bd.top);
+      r = math.max(r, bd.right);
+      b = math.max(b, bd.bottom);
+    }
+    final dx = center.x - (l + r) / 2;
+    final dy = center.y - (t + b) / 2;
+    _history.push(_page.strokes, texts: _page.texts);
+    final pasted = _clipboard
+        .map(
+          (s) => Stroke(
+            pen: s.pen,
+            colorValue: s.colorValue,
+            width: s.width,
+            shape: s.shape,
+            points: s.points
+                .map(
+                  (pt) => InkPoint(
+                    pt.x + dx,
+                    pt.y + dy,
+                    pressure: pt.pressure,
+                    tilt: pt.tilt,
+                    t: pt.t,
+                  ),
+                )
+                .toList(),
+          ),
+        )
+        .toList();
+    _page.strokes.addAll(pasted);
+    setState(() {
+      _selected
+        ..clear()
+        ..addAll(pasted.map((s) => s.id));
+    });
+    _changed();
   }
 
   List<InkPoint> _shapePoints(Offset a, Offset b) {
@@ -682,6 +950,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           pts.add(InkPoint(cx + rx * math.cos(t), cy + ry * math.sin(t)));
         }
         return pts;
+      case ShapeKind.polygon:
+      case ShapeKind.table:
+      case ShapeKind.axes:
+      case ShapeKind.graph:
+        return _rectPoints(a, b);
       case ShapeKind.arrow:
         final dir = b - a;
         final len = dir.distance == 0 ? 1.0 : dir.distance;
@@ -719,6 +992,43 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _longPressFired = false;
       return;
     }
+    if (_tool == Tool.mask && _maskStart != null && _livePoints != null) {
+      final a = _maskStart!;
+      final pts = _livePoints!;
+      var maxX = a.dx, maxY = a.dy, minX = a.dx, minY = a.dy;
+      for (final pt in pts) {
+        maxX = math.max(maxX, pt.x);
+        maxY = math.max(maxY, pt.y);
+        minX = math.min(minX, pt.x);
+        minY = math.min(minY, pt.y);
+      }
+      if (maxX - minX > 8 && maxY - minY > 8) {
+        _page.masks.add(
+          MaskRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX,
+            height: maxY - minY,
+            colorValue: _color == penPalette.first ? 0xFFF2C94C : _color,
+          ),
+        );
+        _changed();
+      }
+      _maskStart = null;
+      _liveStroke = null;
+      _livePoints = null;
+      _tick.value++;
+      _liveTick.value++;
+      return;
+    }
+    if (_tapStroke != null &&
+        _panDownLocal != null &&
+        (e.localPosition - _panDownLocal!).distance < 8) {
+      final st = _tapStroke!;
+      _tapStroke = null;
+      _panDownLocal = null;
+      _playSynced(st.recordingId!, st.recordingOffsetMs ?? 0);
+    }
     if (_draggingText != null) {
       _draggingText = null;
       _dragTextLastCanvas = null;
@@ -744,6 +1054,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         _lasso = null;
       });
       _tick.value++;
+      _liveTick.value++;
       return;
     }
     if (_liveStroke != null && _livePoints != null) {
@@ -773,15 +1084,66 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             isShape = true;
           }
         }
-        _page.strokes.add(
-          Stroke(
-            pen: _pen,
-            colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
-            width: _width,
-            points: pts,
-            shape: isShape,
-          ),
-        );
+        if (_tool == Tool.shape &&
+            (_shape == ShapeKind.table ||
+                _shape == ShapeKind.axes ||
+                _shape == ShapeKind.graph) &&
+            _shapeStart != null) {
+          final end = _livePoints!.length > 2
+              ? Offset(_livePoints![2].x, _livePoints![2].y)
+              : _shapeStart!;
+          for (final path in _complexShapePaths(_shapeStart!, end)) {
+            _page.strokes.add(
+              Stroke(
+                pen: _pen,
+                colorValue: Color(_color)
+                    .withValues(alpha: _opacity)
+                    .toARGB32(),
+                width: _width,
+                points: path,
+                shape: true,
+                recordingId: _recording ? _pendingRecordingId : null,
+                recordingOffsetMs: _recording ? _recordElapsed * 1000 : null,
+              ),
+            );
+          }
+          if (_shape == ShapeKind.graph) {
+            _page.texts.add(
+              TextItem(
+                x: math.max(_shapeStart!.dx, end.dx) - 18,
+                y:
+                    math.min(_shapeStart!.dy, end.dy) +
+                    (end.dy - _shapeStart!.dy).abs() * 0.82,
+                text: 'x',
+                size: 18,
+                colorValue: _color,
+              ),
+            );
+            _page.texts.add(
+              TextItem(
+                x:
+                    math.min(_shapeStart!.dx, end.dx) +
+                    (end.dx - _shapeStart!.dx).abs() * 0.14,
+                y: math.min(_shapeStart!.dy, end.dy),
+                text: 'y',
+                size: 18,
+                colorValue: _color,
+              ),
+            );
+          }
+        } else {
+          _page.strokes.add(
+            Stroke(
+              pen: _pen,
+              colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
+              width: _width,
+              points: pts,
+              shape: isShape,
+              recordingId: _recording ? _pendingRecordingId : null,
+              recordingOffsetMs: _recording ? _recordElapsed * 1000 : null,
+            ),
+          );
+        }
         _changed();
       }
       _liveStroke = null;
@@ -789,6 +1151,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       _shapeStart = null;
       _rulerSnapped = false;
       _tick.value++;
+      _liveTick.value++;
     }
   }
 
@@ -800,6 +1163,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     var bold = existing?.bold ?? false;
     var erasable = existing?.erasable ?? true;
     String? fontKey = existing?.fontFamily;
+    var italic = existing?.italic ?? false;
+    var underline = existing?.underline ?? false;
+    var align = existing?.align ?? 'left';
+    var bullet = existing?.bullet ?? 'none';
+    var mathMode = existing?.math ?? false;
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -811,6 +1179,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             size: size,
             bold: bold,
             fontFamily: fontKey,
+            italic: italic,
+            underline: underline,
+            align: align,
+            bullet: bullet,
+            math: mathMode,
           );
           return AlertDialog(
             title: Text(existing == null ? 'テキストを追加' : 'テキストを編集'),
@@ -838,7 +1211,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       borderRadius: BorderRadius.circular(10),
                     ),
                     child: Text(
-                      preview.text,
+                      displayText(preview),
+                      textAlign: textItemAlign(preview),
                       style: textItemStyle(
                         preview,
                         color: null,
@@ -884,10 +1258,79 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                       Text(size.round().toString()),
                     ],
                   ),
-                  SwitchListTile(
-                    title: const Text('太字'),
-                    value: bold,
-                    onChanged: (v) => setLocal(() => bold = v),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      FilterChip(
+                        label: const Text('太字'),
+                        selected: bold,
+                        onSelected: (v) => setLocal(() => bold = v),
+                      ),
+                      FilterChip(
+                        label: const Text('斜体'),
+                        selected: italic,
+                        onSelected: (v) => setLocal(() => italic = v),
+                      ),
+                      FilterChip(
+                        label: const Text('下線'),
+                        selected: underline,
+                        onSelected: (v) => setLocal(() => underline = v),
+                      ),
+                      FilterChip(
+                        label: const Text('数式'),
+                        selected: mathMode,
+                        onSelected: (v) => setLocal(() => mathMode = v),
+                      ),
+                    ],
+                  ),
+                  if (mathMode)
+                    const Padding(
+                      padding: EdgeInsets.only(top: 6),
+                      child: Text(
+                        r'数式の書き方: rac{a}{b} 分数 / x^2 累乗 / x_n 添字 / \sqrt{x} ルート / \pi 円周率',
+                        style: TextStyle(fontSize: 12, color: Colors.grey),
+                      ),
+                    ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Text('文字揃え'),
+                      const SizedBox(width: 8),
+                      for (final (v, label) in const [
+                        ('left', '左'),
+                        ('center', '中央'),
+                        ('right', '右'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(label),
+                            selected: align == v,
+                            onSelected: (_) => setLocal(() => align = v),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Text('箇条書き'),
+                      const SizedBox(width: 8),
+                      for (final (v, label) in const [
+                        ('none', 'なし'),
+                        ('dot', '・'),
+                        ('number', '1.'),
+                        ('check', '☐'),
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text(label),
+                            selected: bullet == v,
+                            onSelected: (_) => setLocal(() => bullet = v),
+                          ),
+                        ),
+                    ],
                   ),
                   SwitchListTile(
                     title: const Text('消しゴムで消せる'),
@@ -932,7 +1375,12 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           ..size = size
           ..bold = bold
           ..erasable = erasable
-          ..fontFamily = fontKey;
+          ..fontFamily = fontKey
+          ..italic = italic
+          ..underline = underline
+          ..align = align
+          ..bullet = bullet
+          ..math = mathMode;
       } else {
         _page.texts.add(
           TextItem(
@@ -944,6 +1392,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             bold: bold,
             erasable: erasable,
             fontFamily: fontKey,
+            italic: italic,
+            underline: underline,
+            align: align,
+            bullet: bullet,
+            math: mathMode,
           ),
         );
       }
@@ -1106,22 +1559,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     value: 'pdfText',
                     child: Text('このページの本文を表示'),
                   ),
-                  const PopupMenuItem(value: 'aiSummary', child: Text('AIで要約')),
-                  const PopupMenuItem(value: 'aiQuiz', child: Text('AIで問題生成')),
                   const PopupMenuItem(
-                    value: 'ocr',
-                    child: Text('画像から文字起こし（OCR）'),
+                    value: 'chatgpt',
+                    child: Text('ChatGPTを開く（ノート内容をコピー）'),
                   ),
-                  const PopupMenuItem(value: 'aiAsk', child: Text('AIに質問')),
+                  const PopupMenuItem(
+                    value: 'imageCamera',
+                    child: Text('カメラで撮影して挿入'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'redSheetColor',
+                    child: Text('赤シートで隠す色を変更'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'syncPlay',
+                    child: Text('録音と同期再生'),
+                  ),
                   const PopupMenuItem(value: 'ruler', child: Text('定規を表示／隠す')),
                   const PopupMenuItem(value: 'calculator', child: Text('計算機')),
                   PopupMenuItem(
                     value: 'record',
                     child: Text(_recording ? '録音を停止して保存' : '録音を開始'),
-                  ),
-                  const PopupMenuItem(
-                    value: 'minutes',
-                    child: Text('録音を議事録にする'),
                   ),
                   if (PencilKit.isIOSPlatform)
                     const PopupMenuItem(
@@ -1136,274 +1594,405 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               ),
             ],
           ),
-          body: Column(
-            children: [
-              _toolbar(wide),
-              if (_recording) _recordingBar(),
-              if (_selected.isNotEmpty) _selectionBar(),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (ctx, constraints) {
-                    _viewport = constraints.biggest;
-                    if (_fitPending) {
-                      WidgetsBinding.instance.addPostFrameCallback((_) {
-                        if (mounted) setState(_fit);
-                      });
-                    }
-                    return ClipRect(
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors:
-                                Theme.of(context).brightness == Brightness.dark
-                                ? const [Color(0xFF1C1E24), Color(0xFF14161C)]
-                                : [
-                                    Theme.of(context)
-                                        .colorScheme
-                                        .primaryContainer
-                                        .withValues(alpha: 0.55),
-                                    Theme.of(context).scaffoldBackgroundColor,
-                                    Theme.of(context)
-                                        .colorScheme
-                                        .tertiaryContainer
-                                        .withValues(alpha: 0.45),
-                                  ],
-                          ),
-                        ),
-                        child: MouseRegion(
-                          // Hide the OS pointer where the circle is the
-                          // pointer, so the two never disagree.
-                          cursor:
-                              _tool == Tool.pen ||
-                                  _tool == Tool.shape ||
-                                  _tool == Tool.laser ||
-                                  _tool == Tool.eraser ||
-                                  _tool == Tool.strokeEraser
-                              ? SystemMouseCursors.none
-                              : SystemMouseCursors.basic,
-                          onExit: (_) => _hover.value = null,
-                          child: Listener(
-                            behavior: HitTestBehavior.opaque,
-                            onPointerDown: _onDown,
-                            onPointerMove: _onMove,
-                            onPointerUp: _onUp,
-                            onPointerCancel: _onUp,
-                            onPointerHover: _updateHover,
-                            onPointerSignal: (e) {
-                              if (e is PointerScrollEvent) {
-                                final factor = e.scrollDelta.dy < 0 ? 1.1 : 0.9;
-                                setState(() {
-                                  final before =
-                                      (e.localPosition - _offset) / _scale;
-                                  _scale = (_scale * factor).clamp(0.1, 6.0);
-                                  _offset = e.localPosition - before * _scale;
-                                });
-                              }
-                            },
-                            child: Stack(
-                              children: [
-                                Positioned(
-                                  left: _offset.dx,
-                                  top: _offset.dy,
-                                  width: page.canvasWidth * _scale,
-                                  height: page.canvasHeight * _scale,
-                                  child: Transform.scale(
-                                    scale: _scale,
-                                    alignment: Alignment.topLeft,
-                                    child: OverflowBox(
-                                      alignment: Alignment.topLeft,
-                                      minWidth: page.canvasWidth,
-                                      maxWidth: page.canvasWidth,
-                                      minHeight: page.canvasHeight,
-                                      maxHeight: page.canvasHeight,
-                                      child: SizedBox(
-                                        width: page.canvasWidth,
-                                        height: page.canvasHeight,
-                                        child: Stack(
-                                          children: [
-                                            Positioned.fill(
-                                              child: DecoratedBox(
-                                                decoration: BoxDecoration(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        10 / _scale,
-                                                      ),
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: Colors.black
-                                                          .withValues(
-                                                            alpha: 0.22,
+          body: DropTarget(
+            onDragDone: (details) async {
+              for (final f in details.files) {
+                await _insertImageFile(f.path);
+              }
+            },
+            child: Column(
+              children: [
+                if (EditorScreen.openTabs.length > 1) _tabBar(),
+                _toolbar(wide),
+                if (_recording) _recordingBar(),
+                if (_selected.isNotEmpty) _selectionBar(),
+                Expanded(
+                  child: Row(
+                    children: [
+                      if (_sidebarOpen) _sidebar(note),
+                      Expanded(
+                        child: LayoutBuilder(
+                          builder: (ctx, constraints) {
+                            _viewport = constraints.biggest;
+                            if (_fitPending) {
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (mounted) setState(_fit);
+                              });
+                            }
+                            return ClipRect(
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors:
+                                        Theme.of(context).brightness ==
+                                            Brightness.dark
+                                        ? const [
+                                            Color(0xFF1C1E24),
+                                            Color(0xFF14161C),
+                                          ]
+                                        : [
+                                            Theme.of(context)
+                                                .colorScheme
+                                                .primaryContainer
+                                                .withValues(alpha: 0.55),
+                                            Theme.of(context)
+                                                .scaffoldBackgroundColor,
+                                            Theme.of(context)
+                                                .colorScheme
+                                                .tertiaryContainer
+                                                .withValues(alpha: 0.45),
+                                          ],
+                                  ),
+                                ),
+                                child: MouseRegion(
+                                  // Hide the OS pointer where the circle is the
+                                  // pointer, so the two never disagree.
+                                  cursor:
+                                      _tool == Tool.pen ||
+                                          _tool == Tool.shape ||
+                                          _tool == Tool.laser ||
+                                          _tool == Tool.eraser ||
+                                          _tool == Tool.strokeEraser
+                                      ? SystemMouseCursors.none
+                                      : SystemMouseCursors.basic,
+                                  onExit: (_) => _hover.value = null,
+                                  child: Listener(
+                                    behavior: HitTestBehavior.opaque,
+                                    onPointerDown: _onDown,
+                                    onPointerMove: _onMove,
+                                    onPointerUp: _onUp,
+                                    onPointerCancel: _onUp,
+                                    onPointerHover: _updateHover,
+                                    onPointerSignal: (e) {
+                                      if (e is PointerScrollEvent) {
+                                        final factor = e.scrollDelta.dy < 0
+                                            ? 1.1
+                                            : 0.9;
+                                        setState(() {
+                                          final before =
+                                              (e.localPosition - _offset) /
+                                              _scale;
+                                          _scale = (_scale * factor).clamp(
+                                            0.1,
+                                            6.0,
+                                          );
+                                          _offset =
+                                              e.localPosition - before * _scale;
+                                        });
+                                      }
+                                    },
+                                    child: Stack(
+                                      children: [
+                                        Positioned(
+                                          left: _offset.dx,
+                                          top: _offset.dy,
+                                          width: page.canvasWidth * _scale,
+                                          height: page.canvasHeight * _scale,
+                                          child: Transform.scale(
+                                            scale: _scale,
+                                            alignment: Alignment.topLeft,
+                                            child: OverflowBox(
+                                              alignment: Alignment.topLeft,
+                                              minWidth: page.canvasWidth,
+                                              maxWidth: page.canvasWidth,
+                                              minHeight: page.canvasHeight,
+                                              maxHeight: page.canvasHeight,
+                                              child: SizedBox(
+                                                width: page.canvasWidth,
+                                                height: page.canvasHeight,
+                                                child: Stack(
+                                                  children: [
+                                                    Positioned.fill(
+                                                      child: DecoratedBox(
+                                                        decoration: BoxDecoration(
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                10 / _scale,
+                                                              ),
+                                                          boxShadow: [
+                                                            BoxShadow(
+                                                              color: Colors
+                                                                  .black
+                                                                  .withValues(
+                                                                    alpha: 0.22,
+                                                                  ),
+                                                              blurRadius:
+                                                                  28 / _scale,
+                                                              offset: Offset(
+                                                                0,
+                                                                8 / _scale,
+                                                              ),
+                                                            ),
+                                                          ],
+                                                        ),
+                                                        child: ClipRRect(
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                10 / _scale,
+                                                              ),
+                                                          child: _pageSurface(
+                                                            page,
                                                           ),
-                                                      blurRadius: 28 / _scale,
-                                                      offset: Offset(
-                                                        0,
-                                                        8 / _scale,
+                                                        ),
                                                       ),
                                                     ),
-                                                  ],
-                                                ),
-                                                child: ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        10 / _scale,
+                                                    for (final img
+                                                        in page.images)
+                                                      Positioned(
+                                                        left: img.x,
+                                                        top: img.y,
+                                                        width: img.width,
+                                                        height: img.height,
+                                                        child: GestureDetector(
+                                                          onPanUpdate:
+                                                              _tool == Tool.pan
+                                                              ? (d) {
+                                                                  img.x += d
+                                                                      .delta
+                                                                      .dx;
+                                                                  img.y += d
+                                                                      .delta
+                                                                      .dy;
+                                                                  _tick.value++;
+                                                                }
+                                                              : null,
+                                                          onPanEnd: (_) =>
+                                                              _changed(),
+                                                          onLongPress: () =>
+                                                              _imageMenu(img),
+                                                          child: Opacity(
+                                                            opacity:
+                                                                img.opacity,
+                                                            child: Transform.rotate(
+                                                              angle:
+                                                                  img.rotation,
+                                                              child: ClipRect(
+                                                                child: Align(
+                                                                  alignment: Alignment(
+                                                                    -1 +
+                                                                        2 *
+                                                                            img.cropLeft /
+                                                                            (1 - img.cropLeft - img.cropRight).clamp(
+                                                                              0.05,
+                                                                              1,
+                                                                            ),
+                                                                    -1 +
+                                                                        2 *
+                                                                            img.cropTop /
+                                                                            (1 - img.cropTop - img.cropBottom).clamp(
+                                                                              0.05,
+                                                                              1,
+                                                                            ),
+                                                                  ),
+                                                                  widthFactor:
+                                                                      (1 -
+                                                                              img.cropLeft -
+                                                                              img.cropRight)
+                                                                          .clamp(
+                                                                            0.05,
+                                                                            1,
+                                                                          ),
+                                                                  heightFactor:
+                                                                      (1 -
+                                                                              img.cropTop -
+                                                                              img.cropBottom)
+                                                                          .clamp(
+                                                                            0.05,
+                                                                            1,
+                                                                          ),
+                                                                  child: Image.file(
+                                                                    File(
+                                                                      img.path,
+                                                                    ),
+                                                                    fit: BoxFit
+                                                                        .cover,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                        ),
                                                       ),
-                                                  child: _pageSurface(page),
+                                                  ],
                                                 ),
                                               ),
                                             ),
-                                            for (final img in page.images)
-                                              Positioned(
-                                                left: img.x,
-                                                top: img.y,
-                                                width: img.width,
-                                                height: img.height,
-                                                child: GestureDetector(
-                                                  onPanUpdate: _tool == Tool.pan
-                                                      ? (d) {
-                                                          img.x += d.delta.dx;
-                                                          img.y += d.delta.dy;
-                                                          _tick.value++;
-                                                        }
-                                                      : null,
-                                                  onPanEnd: (_) => _changed(),
-                                                  onLongPress: () =>
-                                                      _imageMenu(img),
-                                                  child: Opacity(
-                                                    opacity: img.opacity,
-                                                    child: Transform.rotate(
-                                                      angle: img.rotation,
-                                                      child: Image.file(
-                                                        File(img.path),
-                                                        fit: BoxFit.cover,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
+                                          ),
                                         ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                                // Positioned.fill: a bare non-positioned
-                                // child would shrink the Stack and kill
-                                // hit testing for the whole canvas.
-                                Positioned.fill(
-                                  child: IgnorePointer(
-                                    child: ValueListenableBuilder<Offset?>(
-                                      valueListenable: _hover,
-                                      builder: (ctx, hover, _) {
-                                        final showCircle =
-                                            hover != null &&
-                                            (_tool == Tool.pen ||
-                                                _tool == Tool.shape ||
-                                                _tool == Tool.laser ||
-                                                _tool == Tool.eraser ||
-                                                _tool == Tool.strokeEraser);
-                                        if (!showCircle) {
-                                          return const SizedBox.expand();
-                                        }
-                                        // While ruler-snapped the line is
-                                        // drawn on the ruler edge, so the
-                                        // circle sits there too.
-                                        final center = _rulerSnapped
-                                            ? _ruler.projectOntoEdge(hover)
-                                            : hover;
-                                        final diameter =
-                                            _tool == Tool.eraser ||
-                                                _tool == Tool.strokeEraser
-                                            ? eraserCircleDiameter(
-                                                _eraserRadius,
-                                              )
-                                            : penCircleDiameter(
-                                                pen: _pen,
-                                                width: _width,
-                                                pressure: _hoverPressure,
-                                                scale: _scale,
-                                              );
-                                        final d = diameter < 2 ? 2.0 : diameter;
-                                        return Stack(
-                                          children: [
-                                            Positioned(
-                                              left: center.dx - d / 2,
-                                              top: center.dy - d / 2,
-                                              child: Container(
-                                                width: d,
-                                                height: d,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: const Color(
-                                                      0xFF4C7DD9,
-                                                    ),
-                                                    width: 1.5,
-                                                  ),
-                                                ),
-                                                child: Center(
-                                                  child: Container(
-                                                    width: 2,
-                                                    height: 2,
-                                                    decoration:
-                                                        const BoxDecoration(
-                                                          shape:
-                                                              BoxShape.circle,
-                                                          color: Color(
-                                                            0xFF4C7DD9,
-                                                          ),
+                                        // Live ink layer: same transform as
+                                        // the page, repainted alone on
+                                        // pointer moves.
+                                        Positioned(
+                                          left: _offset.dx,
+                                          top: _offset.dy,
+                                          width: page.canvasWidth * _scale,
+                                          height: page.canvasHeight * _scale,
+                                          child: Transform.scale(
+                                            scale: _scale,
+                                            alignment: Alignment.topLeft,
+                                            child: OverflowBox(
+                                              alignment: Alignment.topLeft,
+                                              minWidth: page.canvasWidth,
+                                              maxWidth: page.canvasWidth,
+                                              minHeight: page.canvasHeight,
+                                              maxHeight: page.canvasHeight,
+                                              child: SizedBox(
+                                                width: page.canvasWidth,
+                                                height: page.canvasHeight,
+                                                child: IgnorePointer(
+                                                  child: ValueListenableBuilder<int>(
+                                                    valueListenable: _liveTick,
+                                                    builder: (ctx, _, _) =>
+                                                        CustomPaint(
+                                                          painter:
+                                                              LiveInkPainter(
+                                                                liveStroke:
+                                                                    _liveStroke,
+                                                                lassoPolygon:
+                                                                    _lasso,
+                                                              ),
+                                                          size: Size.infinite,
                                                         ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ],
-                                        );
-                                      },
+                                          ),
+                                        ),
+                                        // Positioned.fill: a bare non-positioned
+                                        // child would shrink the Stack and kill
+                                        // hit testing for the whole canvas.
+                                        Positioned.fill(
+                                          child: IgnorePointer(
+                                            child: ValueListenableBuilder<Offset?>(
+                                              valueListenable: _hover,
+                                              builder: (ctx, hover, _) {
+                                                final showCircle =
+                                                    hover != null &&
+                                                    (_tool == Tool.pen ||
+                                                        _tool == Tool.shape ||
+                                                        _tool == Tool.laser ||
+                                                        _tool == Tool.eraser ||
+                                                        _tool ==
+                                                            Tool.strokeEraser);
+                                                if (!showCircle) {
+                                                  return const SizedBox.expand();
+                                                }
+                                                // While ruler-snapped the line is
+                                                // drawn on the ruler edge, so the
+                                                // circle sits there too.
+                                                final center = _rulerSnapped
+                                                    ? _ruler.projectOntoEdge(
+                                                        hover,
+                                                      )
+                                                    : hover;
+                                                final diameter =
+                                                    _tool == Tool.eraser ||
+                                                        _tool ==
+                                                            Tool.strokeEraser
+                                                    ? eraserCircleDiameter(
+                                                        _eraserRadius,
+                                                      )
+                                                    : penCircleDiameter(
+                                                        pen: _pen,
+                                                        width: _width,
+                                                        pressure:
+                                                            _hoverPressure,
+                                                        scale: _scale,
+                                                      );
+                                                final d = diameter < 2
+                                                    ? 2.0
+                                                    : diameter;
+                                                return Stack(
+                                                  children: [
+                                                    Positioned(
+                                                      left: center.dx - d / 2,
+                                                      top: center.dy - d / 2,
+                                                      child: Container(
+                                                        width: d,
+                                                        height: d,
+                                                        decoration: BoxDecoration(
+                                                          shape:
+                                                              BoxShape.circle,
+                                                          border: Border.all(
+                                                            color: const Color(
+                                                              0xFF4C7DD9,
+                                                            ),
+                                                            width: 1.5,
+                                                          ),
+                                                        ),
+                                                        child: Center(
+                                                          child: Container(
+                                                            width: 2,
+                                                            height: 2,
+                                                            decoration:
+                                                                const BoxDecoration(
+                                                                  shape: BoxShape
+                                                                      .circle,
+                                                                  color: Color(
+                                                                    0xFF4C7DD9,
+                                                                  ),
+                                                                ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                );
+                                              },
+                                            ),
+                                          ),
+                                        ),
+                                        if (_rulerVisible)
+                                          Positioned.fill(
+                                            child: IgnorePointer(
+                                              child: CustomPaint(
+                                                painter: RulerPainter(
+                                                  _ruler,
+                                                  Theme.of(context)
+                                                      .colorScheme
+                                                      .primary,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        if (_redSheet)
+                                          Positioned(
+                                            left: 12,
+                                            top: 12,
+                                            child: Chip(
+                                              avatar: const Icon(
+                                                Icons.visibility_off,
+                                                size: 16,
+                                              ),
+                                              label: const Text(
+                                                '赤シート中：赤文字をタップで表示',
+                                              ),
+                                              deleteIcon: const Icon(
+                                                Icons.refresh,
+                                                size: 16,
+                                              ),
+                                              onDeleted: () =>
+                                                  setState(_revealed.clear),
+                                            ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                 ),
-                                if (_rulerVisible)
-                                  Positioned.fill(
-                                    child: IgnorePointer(
-                                      child: CustomPaint(
-                                        painter: RulerPainter(
-                                          _ruler,
-                                          Theme.of(context).colorScheme.primary,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                if (_redSheet)
-                                  Positioned(
-                                    left: 12,
-                                    top: 12,
-                                    child: Chip(
-                                      avatar: const Icon(
-                                        Icons.visibility_off,
-                                        size: 16,
-                                      ),
-                                      label: const Text('赤シート中：赤文字をタップで表示'),
-                                      deleteIcon: const Icon(
-                                        Icons.refresh,
-                                        size: 16,
-                                      ),
-                                      onDeleted: () =>
-                                          setState(_revealed.clear),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                    );
-                  },
+                    ],
+                  ),
                 ),
-              ),
-              _pageBar(note),
-            ],
+                _pageBar(note),
+              ],
+            ),
           ),
         ),
       ),
@@ -1414,39 +2003,240 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     return ValueListenableBuilder<int>(
       valueListenable: _tick,
       builder: (ctx, _, _) {
-        final painter = PagePainter(
+        final hideColor =
+            ref.read(libraryProvider)?.settings.redSheetColor ?? 0xFFE05252;
+        // Static layer only: the live stroke is painted by
+        // LiveInkPainter above, so drawing never repaints this surface.
+        PagePainter make({ui.Image? pdf, ui.Image? tpl}) => PagePainter(
           page: page,
-          liveStroke: _liveStroke,
-          lassoPolygon: _lasso,
+          pdfImage: pdf,
+          templateImage: tpl,
           selectedStrokeIds: _selected,
           redSheet: _redSheet,
           revealedIds: _revealed,
+          hideColorValue: hideColor,
+          highlightedStrokeIds: _syncHighlighted,
         );
-        if (!page.isPdf) {
-          return CustomPaint(painter: painter, size: Size.infinite);
-        }
-        return FutureBuilder<ui.Image?>(
-          future: PdfService.renderPage(
-            page.pdfPath!,
-            page.pdfPageIndex ?? 0,
-            1600,
-          ),
-          builder: (ctx, snap) {
-            return CustomPaint(
-              painter: PagePainter(
-                page: page,
-                pdfImage: snap.data,
-                liveStroke: _liveStroke,
-                lassoPolygon: _lasso,
-                selectedStrokeIds: _selected,
-                redSheet: _redSheet,
-                revealedIds: _revealed,
+        if (page.isPdf) {
+          return FutureBuilder<ui.Image?>(
+            future: PdfService.renderPage(
+              page.pdfPath!,
+              page.pdfPageIndex ?? 0,
+              1600,
+            ),
+            builder: (ctx, snap) => RepaintBoundary(
+              child: CustomPaint(
+                painter: make(pdf: snap.data),
+                size: Size.infinite,
               ),
-              size: Size.infinite,
-            );
-          },
+            ),
+          );
+        }
+        if (page.templatePdfPath != null) {
+          return FutureBuilder<ui.Image?>(
+            future: PdfService.renderPage(page.templatePdfPath!, 0, 1400),
+            builder: (ctx, snap) => RepaintBoundary(
+              child: CustomPaint(
+                painter: make(tpl: snap.data),
+                size: Size.infinite,
+              ),
+            ),
+          );
+        }
+        if (page.templateImagePath != null) {
+          return FutureBuilder<ui.Image?>(
+            future: _decodeImageFile(page.templateImagePath!),
+            builder: (ctx, snap) => RepaintBoundary(
+              child: CustomPaint(
+                painter: make(tpl: snap.data),
+                size: Size.infinite,
+              ),
+            ),
+          );
+        }
+        return RepaintBoundary(
+          child: CustomPaint(painter: make(), size: Size.infinite),
         );
       },
+    );
+  }
+
+  final Map<String, Future<ui.Image?>> _imageCache = {};
+  Future<ui.Image?> _decodeImageFile(String path) {
+    return _imageCache.putIfAbsent(path, () async {
+      try {
+        final bytes = await File(path).readAsBytes();
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        return frame.image;
+      } catch (_) {
+        return null;
+      }
+    });
+  }
+
+  /// Open-note tabs (session-wide): switch / close.
+  Widget _tabBar() {
+    final lib = ref.read(libraryProvider);
+    return Container(
+      height: 40,
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final id in EditorScreen.openTabs)
+            Builder(
+              builder: (ctx) {
+                Note? n;
+                for (final x in lib?.notes ?? const <Note>[]) {
+                  if (x.id == id) n = x;
+                }
+                final active = id == widget.noteId;
+                return InkWell(
+                  onTap: active
+                      ? null
+                      : () {
+                          _notifier.saveNow();
+                          Navigator.pushReplacement(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => EditorScreen(noteId: id),
+                            ),
+                          );
+                        },
+                  child: Container(
+                    margin: const EdgeInsets.fromLTRB(6, 5, 0, 5),
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? Theme.of(context).colorScheme.primaryContainer
+                          : Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(999),
+                      border: Border.all(
+                        color: active
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.black12,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          n?.title ?? 'ノート',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: active
+                                ? FontWeight.w700
+                                : FontWeight.normal,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          onTap: () {
+                            EditorScreen.openTabs.remove(id);
+                            if (active) {
+                              if (EditorScreen.openTabs.isNotEmpty) {
+                                Navigator.pushReplacement(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => EditorScreen(
+                                      noteId: EditorScreen.openTabs.last,
+                                    ),
+                                  ),
+                                );
+                              } else {
+                                Navigator.pop(context);
+                              }
+                            } else {
+                              setState(() {});
+                            }
+                          },
+                          child: const Icon(Icons.close, size: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// Page thumbnail sidebar (open/close), drag to reorder pages.
+  Widget _sidebar(Note note) {
+    return Container(
+      width: 118,
+      color: Theme.of(context).colorScheme.surfaceContainerLow,
+      child: ReorderableListView.builder(
+        padding: const EdgeInsets.all(8),
+        itemCount: note.pages.length,
+        onReorder: (oldIndex, newIndex) {
+          setState(() {
+            if (newIndex > oldIndex) newIndex--;
+            final page = note.pages.removeAt(oldIndex);
+            note.pages.insert(newIndex, page);
+            _pageIndex = newIndex;
+            _fitPending = true;
+          });
+          _changed();
+        },
+        itemBuilder: (ctx, i) {
+          final p = note.pages[i];
+          return GestureDetector(
+            key: ValueKey(p.id),
+            onTap: () => setState(() {
+              _pageIndex = i;
+              _fitPending = true;
+              _selected.clear();
+              _history.clear();
+            }),
+            onLongPress: () => _pageMenu(i),
+            child: Container(
+              height: 132,
+              margin: const EdgeInsets.only(bottom: 8),
+              decoration: BoxDecoration(
+                color: Color(p.paperColorValue),
+                border: Border.all(
+                  color: i == _pageIndex
+                      ? const Color(0xFF4C7DD9)
+                      : Colors.grey.shade400,
+                  width: i == _pageIndex ? 2.5 : 1,
+                ),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CustomPaint(painter: _ThumbPainter(p)),
+                  ),
+                  Positioned(
+                    right: 4,
+                    bottom: 2,
+                    child: Text(
+                      '${i + 1}',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: Colors.black54,
+                      ),
+                    ),
+                  ),
+                  const Positioned(
+                    left: 2,
+                    top: 2,
+                    child: Icon(
+                      Icons.drag_handle,
+                      size: 15,
+                      color: Colors.grey,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -1564,6 +2354,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 ),
                 const SizedBox(height: 14),
                 groupedColorRows(
+                  selected: _color,
                   onTap: (c) {
                     setLocal(() {});
                     setState(() {
@@ -1737,6 +2528,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ),
                   const SizedBox(height: 16),
                   groupedColorRows(
+                    selected: _color,
                     onTap: (c) => apply(() => _color = c),
                     onLongPress: (c) => _keepColor(c, setLocal),
                     trailing: (c) => _color == c
@@ -1832,6 +2624,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
               (ShapeKind.triangle, Icons.change_history, '三角形'),
               (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
+              (ShapeKind.polygon, Icons.pentagon_outlined, '多角形'),
+              (ShapeKind.table, Icons.table_chart_outlined, '表'),
+              (ShapeKind.axes, Icons.show_chart, '座標軸'),
+              (ShapeKind.graph, Icons.grid_on, 'グラフ'),
             ])
               ListTile(
                 leading: Icon(icon),
@@ -1952,6 +2748,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                 (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
                 (ShapeKind.triangle, Icons.change_history, '三角形'),
                 (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
+                (ShapeKind.polygon, Icons.pentagon_outlined, '多角形'),
+                (ShapeKind.table, Icons.table_chart_outlined, '表'),
+                (ShapeKind.axes, Icons.show_chart, '座標軸'),
+                (ShapeKind.graph, Icons.grid_on, 'グラフ'),
               ])
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2),
@@ -1962,7 +2762,42 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     onSelected: (_) => setState(() => _shape = kind),
                   ),
                 ),
+            if (_tool == Tool.shape && _shape == ShapeKind.polygon)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: FilledButton.tonal(
+                  onPressed: _polygonPoints.length >= 3 ? _finishPolygon : null,
+                  child: Text('多角形を閉じる (${_polygonPoints.length}点)'),
+                ),
+              ),
+            if (_tool == Tool.shape && _shape == ShapeKind.table) ...[
+              Text(
+                '行$_tableRows 列$_tableCols',
+                style: const TextStyle(fontSize: 12),
+              ),
+              IconButton(
+                tooltip: '行を増やす',
+                icon: const Icon(Icons.add, size: 18),
+                onPressed: () =>
+                    setState(() => _tableRows = (_tableRows + 1).clamp(1, 20)),
+              ),
+              IconButton(
+                tooltip: '列を増やす',
+                icon: const Icon(Icons.add_box_outlined, size: 18),
+                onPressed: () =>
+                    setState(() => _tableCols = (_tableCols + 1).clamp(1, 12)),
+              ),
+              IconButton(
+                tooltip: '行列を減らす',
+                icon: const Icon(Icons.remove, size: 18),
+                onPressed: () => setState(() {
+                  _tableRows = (_tableRows - 1).clamp(1, 20);
+                  _tableCols = (_tableCols - 1).clamp(1, 12);
+                }),
+              ),
+            ],
             toolBtn(Tool.text, Icons.text_fields, 'テキスト'),
+            toolBtn(Tool.mask, Icons.rectangle_outlined, '暗記マーカー（隠す範囲）'),
             toolBtn(Tool.laser, Icons.highlight, 'レーザーポインター'),
             toolBtn(Tool.pan, Icons.pan_tool_outlined, '移動'),
             Tooltip(
@@ -2045,6 +2880,114 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     color: _recording
                         ? Colors.white
                         : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: _sidebarOpen ? 'ページ一覧を閉じる' : 'ページ一覧を開く',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => setState(() => _sidebarOpen = !_sidebarOpen),
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 6,
+                  ),
+                  child: Icon(
+                    Icons.view_sidebar_outlined,
+                    size: 21,
+                    color: _sidebarOpen
+                        ? Theme.of(context).colorScheme.primary
+                        : Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: _miniRunning ? 'タイマーを止めて記録' : '学習タイマー開始',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _toggleMiniTimer,
+                child: Container(
+                  height: 42,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 6,
+                  ),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    color: _miniRunning
+                        ? Theme.of(context).colorScheme.primaryContainer
+                        : null,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        _miniRunning
+                            ? Icons.stop_circle_outlined
+                            : Icons.timer_outlined,
+                        size: 20,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      if (_miniSeconds > 0 || _miniRunning)
+                        Text(
+                          ' ${_fmtElapsed(_miniSeconds)}',
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            for (final preset
+                in ref.read(libraryProvider)?.settings.penPresets ??
+                    const <PenPreset>[])
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => setState(() {
+                    _pen = preset.pen;
+                    _color = preset.colorValue;
+                    _width = preset.width;
+                    _opacity = preset.opacity;
+                    _tool = Tool.pen;
+                  }),
+                  onLongPress: () => _deletePenPreset(preset),
+                  child: Chip(
+                    avatar: CircleAvatar(
+                      backgroundColor: Color(preset.colorValue),
+                      radius: 8,
+                    ),
+                    label: Text(
+                      preset.name,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ),
+            Tooltip(
+              message: '今のペンをプリセット保存',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _savePenPreset,
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 6,
+                  ),
+                  child: Icon(
+                    Icons.bookmark_add_outlined,
+                    size: 21,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
                 ),
               ),
@@ -2173,6 +3116,34 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               _page.strokes.removeWhere((s) => _selected.contains(s.id));
               setState(_selected.clear);
               _changed();
+            },
+          ),
+          IconButton(
+            tooltip: '拡大',
+            icon: const Icon(Icons.zoom_in),
+            onPressed: () => _transformSelection(1.15, 0),
+          ),
+          IconButton(
+            tooltip: '縮小',
+            icon: const Icon(Icons.zoom_out),
+            onPressed: () => _transformSelection(0.87, 0),
+          ),
+          IconButton(
+            tooltip: '回転',
+            icon: const Icon(Icons.rotate_right),
+            onPressed: () => _transformSelection(1, math.pi / 12),
+          ),
+          IconButton(
+            tooltip: 'コピーして貼り付け位置を選ぶ',
+            icon: const Icon(Icons.content_paste),
+            onPressed: () {
+              _clipboard = _page.strokes
+                  .where((s) => _selected.contains(s.id))
+                  .toList();
+              setState(() => _pastePending = true);
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(content: Text('貼り付けたい場所をタップしてください')),
+              );
             },
           ),
           IconButton(
@@ -2401,29 +3372,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       if (path == null) return;
       final started = _recordStartedAt ?? DateTime.now();
       final noteTitle = _note?.title ?? 'ノート';
-      final rec = saveRecording(
-        ref,
+      final rec = Recording(
+        id: _pendingRecordingId,
         title: '$noteTitle ${fmtClock(started)}',
         path: path,
-        startedAt: started,
+        createdAt: started,
         seconds: _recordElapsed,
       );
-      _lastRecordingId = rec.id;
+      _pendingRecordingId = null;
+      ref.read(libraryProvider.notifier).mutate((lib) {
+        lib.recordings.insert(0, rec);
+      });
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Text('録音を保存しました（録音タブにも表示されます）'),
-            action: SnackBarAction(
-              label: '議事録にする',
-              onPressed: () => makeMinutes(context, ref, rec),
-            ),
-          ),
+          const SnackBar(content: Text('録音を保存しました（録音タブにも表示されます）')),
         );
       }
       return;
     }
     final path = await beginRecording(context, ref, _recorder);
     if (path == null || !mounted) return;
+    _pendingRecordingId = newId();
     _recordStartedAt = DateTime.now();
     setState(() {
       _recording = true;
@@ -2434,25 +3403,24 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     });
   }
 
-  Future<void> _minutesForLastRecording() async {
-    final lib = ref.read(libraryProvider);
-    Recording? rec;
-    for (final r in lib?.recordings ?? const <Recording>[]) {
-      if (r.id == _lastRecordingId) rec = r;
+  /// Prepared prompt for ChatGPT: note title + text boxes + PDF text.
+  /// Copied to the clipboard by the ChatGPT screen; never auto-sent.
+  String _chatGptPrompt() {
+    final note = _note;
+    final buf = StringBuffer();
+    if (note != null) {
+      for (final page in note.pages) {
+        for (final t in page.texts) {
+          if (t.text.trim().isNotEmpty) buf.writeln(t.text.trim());
+        }
+        final pdf = page.pdfText.trim();
+        if (pdf.isNotEmpty) buf.writeln(pdf);
+      }
     }
-    rec ??= (lib?.recordings.isNotEmpty ?? false)
-        ? lib!.recordings.first
-        : null;
-    if (rec == null) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('録音がまだありません')));
-      return;
-    }
-    if (rec.minutes.isNotEmpty) {
-      await showMinutes(context, ref, rec);
-    } else {
-      await makeMinutes(context, ref, rec);
-    }
+    final body = buf.toString().trim();
+    final clipped = body.length > 4000 ? body.substring(0, 4000) : body;
+    return '次の学習ノート「${note?.title ?? 'ノート'}」について、'
+        '質問に分かりやすく答えてください。\n\n$clipped';
   }
 
   Future<void> _menuAction(String action) async {
@@ -2477,14 +3445,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _pdfSearch();
       case 'pdfText':
         _showPageText();
-      case 'aiSummary':
-        await _aiAssist('summary');
-      case 'aiQuiz':
-        await _aiAssist('quiz');
-      case 'ocr':
-        await _ocrImage();
-      case 'aiAsk':
-        await _aiAsk();
+      case 'chatgpt':
+        await openChatGpt(context, prompt: _chatGptPrompt());
+      case 'imageCamera':
+        await _insertImageFromCamera();
+      case 'redSheetColor':
+        await _pickRedSheetColor();
+      case 'syncPlay':
+        await _syncPlayMenu();
       case 'ruler':
         setState(() {
           _rulerVisible = !_rulerVisible;
@@ -2496,94 +3464,11 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _openCalculator();
       case 'record':
         await _toggleRecording();
-      case 'minutes':
-        await _minutesForLastRecording();
       case 'pencilkit':
         await Navigator.push(
           context,
           MaterialPageRoute(builder: (_) => const PencilKitScreen()),
         );
-    }
-  }
-
-  /// OCR / handwriting recognition: pick an image, send it to the AI
-  /// vision model (with consent), and add the result as a text box.
-  Future<void> _ocrImage() async {
-    final files = await FilePicker.pickFiles(type: FileType.image);
-    if (files.isEmpty || files.first.path == null) return;
-    final image = File(files.first.path!);
-    final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
-    if (!mounted) return;
-    final consent = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('画像をAIに送信しますか？'),
-        content: const Text(
-          '画像の文字（印刷文字・手書き文字のどちらも）を読み取って、'
-          'このページにテキストとして追加します。設定したAIサービスへ画像が送信されます。'
-          '読み取り結果は間違うことがあるので、追加後に確認してください。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('送信する'),
-          ),
-        ],
-      ),
-    );
-    if (consent != true || !mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(width: 16),
-            Text('文字を読み取り中...'),
-          ],
-        ),
-      ),
-    );
-    try {
-      final text = await AiService.askImage(
-        settings,
-        image,
-        'この画像に書かれている文字をすべて読み取って、テキストだけを出力してください。'
-        '印刷文字でも手書き文字でも読み取ってください。説明文やコードブロックは不要です。'
-        '改行や段落はできるだけ元の形に合わせてください。読み取れない部分は推測せず省略してください。',
-      );
-      if (!mounted) return;
-      Navigator.pop(context);
-      if (text.trim().isEmpty) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(const SnackBar(content: Text('文字を読み取れませんでした')));
-        return;
-      }
-      final page = _page;
-      page.texts.add(
-        TextItem(
-          x: page.marginLeft + 40,
-          y: page.marginTop + 40,
-          text: text.trim(),
-          size: 18,
-          colorValue: 0xFF1A1A2E,
-        ),
-      );
-      setState(() {});
-      _changed();
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('読み取った文字をページに追加しました')));
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e'.replaceAll('Bad state: ', ''))),
-      );
     }
   }
 
@@ -2722,258 +3607,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         .showSnackBar(const SnackBar(content: Text('計算結果をページに貼りました')));
   }
 
-  /// Ask the AI a free question, with the note text as context.
-  /// Consent is required before anything is sent.
-  Future<void> _aiAsk() async {
-    final note = _note;
-    if (note == null) return;
-    final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
-    if (!settings.aiEnabled || settings.aiApiKey.trim().isEmpty) {
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('AIが使えません'),
-          content: const Text(
-            'AI機能が無効か、APIキーが未設定です。\n'
-            '設定 → AI学習支援 で有効化して、自分のAPIキーを入力してください。',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('わかった'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
-    final controller = TextEditingController();
-    final question = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AIに質問'),
-        content: TextField(
-          controller: controller,
-          autofocus: true,
-          maxLines: 3,
-          decoration: const InputDecoration(hintText: '例：このページの内容を簡単に説明して'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, controller.text.trim()),
-            child: const Text('次へ'),
-          ),
-        ],
-      ),
-    );
-    controller.dispose();
-    if (question == null || question.isEmpty || !mounted) return;
-    final noteText = note.pages
-        .expand((p) => p.texts)
-        .map((t) => t.text)
-        .join('\n')
-        .trim();
-    final consent = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AIに送信しますか？'),
-        content: Text(
-          '質問${noteText.isEmpty ? '' : 'と、このノートのテキスト（${noteText.length}文字）'}を、'
-          '設定したAIサービスへ送信します。AIの回答は間違うことがあります。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('送信する'),
-          ),
-        ],
-      ),
-    );
-    if (consent != true || !mounted) return;
-    final prompt = noteText.isEmpty
-        ? question
-        : '次の学習ノートの内容を踏まえて、質問に答えてください。\n\n'
-              '【ノート】\n$noteText\n\n【質問】\n$question';
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(width: 16),
-            Text('AIが考え中...'),
-          ],
-        ),
-      ),
-    );
-    try {
-      final answer = await AiService.ask(settings, prompt);
-      if (!mounted) return;
-      Navigator.pop(context);
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('AIの回答'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(
-              child: SelectableText('Q. $question\n\n$answer'),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('閉じる'),
-            ),
-            FilledButton(
-              onPressed: () {
-                _history.push(_page.strokes, texts: _page.texts);
-                final center = _viewport == Size.zero
-                    ? const Offset(48, 48)
-                    : (Offset(_viewport.width / 2, _viewport.height / 2) -
-                              _offset) /
-                          _scale;
-                _page.texts.add(
-                  TextItem(
-                    x: center.dx.clamp(0, _page.canvasWidth - 60),
-                    y: center.dy.clamp(0, _page.canvasHeight - 40),
-                    text: 'Q. $question\n$answer',
-                    size: 18,
-                    colorValue: 0xFF1A1A2E,
-                  ),
-                );
-                Navigator.pop(ctx);
-                _changed();
-              },
-              child: const Text('このページに追加'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e'.replaceAll('Bad state: ', ''))),
-      );
-    }
-  }
-
-  /// AI help on the note's text. Always asks for consent before sending.
-  Future<void> _aiAssist(String mode) async {
-    final note = _note;
-    if (note == null) return;
-    final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
-    final text = note.pages
-        .expand((p) => p.texts)
-        .map((t) => t.text)
-        .join('\n')
-        .trim();
-    if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('テキストがありません。テキストボックスで内容を書いてから使ってください')),
-      );
-      return;
-    }
-    final consent = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('AIに送信しますか？'),
-        content: Text(
-          'このノートのテキスト（${text.length}文字）を、設定したAIサービスへ送信します。'
-          'AIの回答は間違うことがあります。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('送信する'),
-          ),
-        ],
-      ),
-    );
-    if (consent != true || !mounted) return;
-    final prompt = mode == 'summary'
-        ? '次の学習ノートを、テスト前に見直せる形で要約してください。重要な用語は太字にしてください。\n\n$text'
-        : '次の学習ノートの内容から、理解度を確認する問題を5問作ってください。最後に解答も付けてください。\n\n$text';
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(width: 16),
-            Text('AIが考え中...'),
-          ],
-        ),
-      ),
-    );
-    try {
-      final answer = await AiService.ask(settings, prompt);
-      if (!mounted) return;
-      Navigator.pop(context);
-      await showDialog<void>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text(mode == 'summary' ? 'AI要約' : 'AI生成問題'),
-          content: SizedBox(
-            width: 520,
-            child: SingleChildScrollView(child: SelectableText(answer)),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('閉じる'),
-            ),
-            FilledButton(
-              onPressed: () {
-                _notifier.mutate((_) {
-                  final page = NotePage(paper: PaperTemplate.lined);
-                  page.texts.add(
-                    TextItem(
-                      x: 48,
-                      y: 48,
-                      text: answer,
-                      size: 18,
-                      colorValue: 0xFF1A1A2E,
-                    ),
-                  );
-                  note.pages.add(page);
-                });
-                Navigator.pop(ctx);
-                setState(() {
-                  _pageIndex = note.pages.length - 1;
-                  _fitPending = true;
-                });
-              },
-              child: const Text('ノートに追加'),
-            ),
-          ],
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e'.replaceAll('Bad state: ', ''))),
-      );
-    }
-  }
-
-  /// Signature feature: expand the page canvas with writable margins.
   Future<void> _marginSheet() async {
     final page = _page;
     var l = page.marginLeft, r = page.marginRight;
@@ -3232,6 +3865,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     var spacing = page.spacing;
     var paperColor = page.paperColorValue;
     var applyAll = false;
+    CustomTemplate? template;
     final ok = await showModalBottomSheet<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
@@ -3253,11 +3887,34 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     for (final p in PaperTemplate.values)
                       ChoiceChip(
                         label: Text(p.label),
-                        selected: paper == p,
-                        onSelected: (_) => setLocal(() => paper = p),
+                        selected: paper == p && template == null,
+                        onSelected: (_) => setLocal(() {
+                          paper = p;
+                          template = null;
+                        }),
+                      ),
+                    for (final t
+                        in ref.read(libraryProvider)?.templates ??
+                            const <CustomTemplate>[])
+                      ChoiceChip(
+                        avatar: Icon(
+                          t.isPdf ? Icons.picture_as_pdf : Icons.image,
+                          size: 16,
+                        ),
+                        label: Text(t.name),
+                        selected: template?.id == t.id,
+                        onSelected: (_) => setLocal(() => template = t),
                       ),
                   ],
                 ),
+                if ((ref.read(libraryProvider)?.templates ?? const []).isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.only(top: 6),
+                    child: Text(
+                      '独自テンプレートは設定画面から画像/PDFを登録できます',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                  ),
                 const Align(
                   alignment: Alignment.centerLeft,
                   child: Text('罫線の間隔（横罫線・方眼・ドット共通）'),
@@ -3350,6 +4007,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         p.marginPaper = paper;
       } else {
         p.paper = paper;
+        final tpl = template;
+        p.templateImagePath = tpl != null && !tpl.isPdf ? tpl.path : null;
+        p.templatePdfPath = tpl != null && tpl.isPdf ? tpl.path : null;
       }
       p
         ..spacing = spacing
@@ -3364,6 +4024,17 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     if (files.isEmpty) return;
     final path = files.first.path;
     if (path == null) return;
+    await _insertImageFile(path);
+  }
+
+  Future<void> _insertImageFromCamera() async {
+    final shot = await ImagePicker().pickImage(source: ImageSource.camera);
+    if (shot == null) return;
+    await _insertImageFile(shot.path);
+  }
+
+  /// Insert an image file (picker / camera / drag & drop) on the page.
+  Future<void> _insertImageFile(String path) async {
     final storage = ref.read(storageProvider);
     final stored = await storage.importFile(path, 'images');
     final page = _page;
@@ -3449,6 +4120,40 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                         }),
                       ),
                     ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const SizedBox(width: 64, child: Text('切り抜き')),
+                    Expanded(
+                      child: Slider(
+                        value: img.cropLeft,
+                        min: 0,
+                        max: 0.45,
+                        onChanged: (v) => setLocal(() {
+                          img.cropLeft = v;
+                          img.cropRight = v;
+                        }),
+                      ),
+                    ),
+                    const Text('左右'),
+                  ],
+                ),
+                Row(
+                  children: [
+                    const SizedBox(width: 64),
+                    Expanded(
+                      child: Slider(
+                        value: img.cropTop,
+                        min: 0,
+                        max: 0.45,
+                        onChanged: (v) => setLocal(() {
+                          img.cropTop = v;
+                          img.cropBottom = v;
+                        }),
+                      ),
+                    ),
+                    const Text('上下'),
                   ],
                 ),
                 Row(
@@ -3558,13 +4263,276 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     }
   }
 
+  // ---- Lasso transform ----
+  void _transformSelection(double scale, double angle) {
+    final sel = _page.strokes.where((s) => _selected.contains(s.id)).toList();
+    if (sel.isEmpty) return;
+    var l = double.infinity, t = double.infinity;
+    var r = -double.infinity, b = -double.infinity;
+    for (final s in sel) {
+      final bd = s.bounds;
+      l = math.min(l, bd.left);
+      t = math.min(t, bd.top);
+      r = math.max(r, bd.right);
+      b = math.max(b, bd.bottom);
+    }
+    final cx = (l + r) / 2, cy = (t + b) / 2;
+    final cosA = math.cos(angle), sinA = math.sin(angle);
+    _history.push(_page.strokes, texts: _page.texts);
+    for (var i = 0; i < _page.strokes.length; i++) {
+      final s = _page.strokes[i];
+      if (!_selected.contains(s.id)) continue;
+      _page.strokes[i] = Stroke(
+        id: s.id,
+        pen: s.pen,
+        colorValue: s.colorValue,
+        width: s.width * scale,
+        shape: s.shape,
+        recordingId: s.recordingId,
+        recordingOffsetMs: s.recordingOffsetMs,
+        points: s.points.map((pt) {
+          final dx = (pt.x - cx) * scale, dy = (pt.y - cy) * scale;
+          return InkPoint(
+            cx + dx * cosA - dy * sinA,
+            cy + dx * sinA + dy * cosA,
+            pressure: pt.pressure,
+            tilt: pt.tilt,
+            t: pt.t,
+          );
+        }).toList(),
+      );
+    }
+    _changed();
+    setState(() {});
+  }
+
+  // ---- Mini study timer ----
+  void _toggleMiniTimer() {
+    if (_miniRunning) {
+      _miniTimer?.cancel();
+      final seconds = _miniSeconds;
+      final started = _miniStartedAt ?? DateTime.now();
+      setState(() {
+        _miniRunning = false;
+        _miniSeconds = 0;
+      });
+      if (seconds >= 5) {
+        ref.read(libraryProvider.notifier).mutate((lib) {
+          lib.sessions.add(
+            StudySession(
+              subject: _note?.subject ?? 'その他',
+              startedAt: started,
+              seconds: seconds,
+            ),
+          );
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('学習時間 ${_fmtElapsed(seconds)} を記録しました')),
+        );
+      }
+      return;
+    }
+    _miniStartedAt = DateTime.now();
+    setState(() {
+      _miniRunning = true;
+      _miniSeconds = 0;
+    });
+    _miniTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _miniSeconds++);
+    });
+  }
+
+  // ---- Pen presets ----
+  Future<void> _savePenPreset() async {
+    final controller = TextEditingController(
+      text: '${_pen.label} ${_width.toStringAsFixed(1)}',
+    );
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('ペンプリセットを保存'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          decoration: const InputDecoration(labelText: '名前'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || controller.text.trim().isEmpty) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      lib.settings.penPresets.add(
+        PenPreset(
+          name: controller.text.trim(),
+          pen: _pen,
+          colorValue: _color,
+          width: _width,
+          opacity: _opacity,
+        ),
+      );
+    });
+    setState(() {});
+  }
+
+  Future<void> _deletePenPreset(PenPreset preset) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('「${preset.name}」を削除しますか？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('削除'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      lib.settings.penPresets.removeWhere((p) => p.id == preset.id);
+    });
+    setState(() {});
+  }
+
+  // ---- Red sheet hide color ----
+  Future<void> _pickRedSheetColor() async {
+    final settings = ref.read(libraryProvider)?.settings;
+    if (settings == null) return;
+    final picked = await showColorPalette(
+      context,
+      title: 'シートで隠す色',
+      current: settings.redSheetColor,
+    );
+    if (picked == null) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      lib.settings.redSheetColor = picked;
+    });
+    setState(() {
+      _redSheet = true;
+      _revealed.clear();
+    });
+  }
+
+  // ---- Recording-synced playback ----
+  Future<void> _syncPlayMenu() async {
+    final lib = ref.read(libraryProvider);
+    final ids = <String>{
+      for (final p in _note?.pages ?? const <NotePage>[])
+        for (final s in p.strokes)
+          if (s.recordingId != null) s.recordingId!,
+    };
+    final recs = (lib?.recordings ?? const <Recording>[])
+        .where((r) => ids.contains(r.id))
+        .toList();
+    if (recs.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('このノートで録音しながら書いた記録がありません')));
+      return;
+    }
+    final rec = await showModalBottomSheet<Recording>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const ListTile(
+              title: Text('録音と同期再生'),
+              subtitle: Text('再生に合わせて、書いた線が順に光ります'),
+            ),
+            for (final r in recs)
+              ListTile(
+                leading: const Icon(Icons.play_circle_outline),
+                title: Text(r.title),
+                subtitle: Text('${_fmtElapsed(r.seconds)}'),
+                onTap: () => Navigator.pop(ctx, r),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (rec != null) await _playSynced(rec.id, 0);
+  }
+
+  Future<void> _playSynced(String recordingId, int startMs) async {
+    final lib = ref.read(libraryProvider);
+    Recording? rec;
+    for (final r in lib?.recordings ?? const <Recording>[]) {
+      if (r.id == recordingId) rec = r;
+    }
+    if (rec == null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('録音が見つかりません')));
+      return;
+    }
+    await _syncSub?.cancel();
+    _syncRecordingId = recordingId;
+    _syncSub = _syncPlayer.onPositionChanged.listen((pos) {
+      if (!mounted) return;
+      final ms = pos.inMilliseconds;
+      final hit = <String>{};
+      for (final s in _page.strokes) {
+        if (s.recordingId == _syncRecordingId &&
+            s.recordingOffsetMs != null &&
+            s.recordingOffsetMs! <= ms &&
+            ms - s.recordingOffsetMs! < 4000) {
+          hit.add(s.id);
+        }
+      }
+      if (hit.length != _syncHighlighted.length ||
+          !hit.containsAll(_syncHighlighted)) {
+        _syncHighlighted
+          ..clear()
+          ..addAll(hit);
+        _tick.value++;
+      }
+    });
+    await _syncPlayer.play(DeviceFileSource(rec.path));
+    if (startMs > 0) {
+      await _syncPlayer.seek(Duration(milliseconds: startMs));
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('同期再生中: ${rec.title}'),
+          action: SnackBarAction(
+            label: '停止',
+            onPressed: () {
+              _syncRecordingId = null;
+              _syncPlayer.stop();
+              _syncHighlighted.clear();
+              _tick.value++;
+            },
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
     _textLongPressTimer?.cancel();
     _recordTimer?.cancel();
+    _miniTimer?.cancel();
+    _syncSub?.cancel();
+    _syncPlayerInstance?.dispose();
     _recorder.dispose();
     _hover.dispose();
     _tick.dispose();
+    _liveTick.dispose();
     _notifier.saveNow();
     super.dispose();
   }
@@ -3601,7 +4569,9 @@ class _ThumbPainter extends CustomPainter {
   bool shouldRepaint(_ThumbPainter old) => true;
 }
 
-/// Wave preview for pen type cards.
+/// Wave preview for pen type cards. Drawn with the real stroke painter
+/// (varying pressure and speed) so each pen's character is visible:
+/// fountain/brush swell, pencil grains, highlighter bands, etc.
 class _WavePainter extends CustomPainter {
   _WavePainter(this.color, this.pen);
   final Color color;
@@ -3609,32 +4579,31 @@ class _WavePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = pen == PenType.highlighter
-          ? color.withValues(alpha: 0.45)
-          : color
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = switch (pen) {
-        PenType.ball => 3,
-        PenType.fountain => 4,
-        PenType.pencil => 2,
-        PenType.mechanical => 1.6,
-        PenType.brush => 6,
-        PenType.highlighter => 10,
-      };
-    final path = Path();
-    for (var i = 0; i <= 40; i++) {
-      final t = i / 40;
-      final x = 8 + (size.width - 16) * t;
-      final y = size.height / 2 + math.sin(t * 6.28) * size.height * 0.28;
-      if (i == 0) {
-        path.moveTo(x, y);
-      } else {
-        path.lineTo(x, y);
-      }
+    final points = <InkPoint>[];
+    for (var i = 0; i <= 60; i++) {
+      final t = i / 60;
+      points.add(
+        InkPoint(
+          8 + (size.width - 16) * t,
+          size.height / 2 + math.sin(t * 6.28) * size.height * 0.26,
+          // Pressure swells in the middle, light at both ends.
+          pressure: 0.15 + 0.85 * math.sin(t * math.pi),
+          t: i * 16,
+        ),
+      );
     }
-    canvas.drawPath(path, paint);
+    paintStroke(
+      canvas,
+      Stroke(
+        pen: pen,
+        colorValue:
+            pen == PenType.highlighter && color == const Color(0xFF1A1A2E)
+            ? 0xFFFFD93B
+            : color.toARGB32(),
+        width: pen == PenType.highlighter ? 3.2 : 3.4,
+        points: points,
+      ),
+    );
   }
 
   @override

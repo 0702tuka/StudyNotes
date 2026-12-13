@@ -6,11 +6,12 @@ import 'package:audioplayers/audioplayers.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../models/models.dart';
-import '../services/ai_service.dart';
+import '../services/card_csv.dart';
 import '../services/library_provider.dart';
-import '../services/pdf_service.dart';
+import 'chatgpt_screen.dart';
 
 class FlashcardsScreen extends ConsumerStatefulWidget {
   const FlashcardsScreen({super.key});
@@ -57,9 +58,19 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
         title: const Text('暗記カード'),
         actions: [
           IconButton(
-            tooltip: 'プリント画像からCSVを作る',
-            icon: const Icon(Icons.document_scanner_outlined),
-            onPressed: _printToCsv,
+            tooltip: 'カードをCSVでエクスポート',
+            icon: const Icon(Icons.download_outlined),
+            onPressed: () => _exportCsv(cards),
+          ),
+          IconButton(
+            tooltip: 'ChatGPTを開く（プリント→CSVの質問文をコピー）',
+            icon: const Icon(Icons.chat_bubble_outline),
+            onPressed: () => openChatGpt(context, prompt: chatGptCsvPrompt),
+          ),
+          IconButton(
+            tooltip: 'CSVを貼り付けて取り込む',
+            icon: const Icon(Icons.content_paste_outlined),
+            onPressed: _pasteCsv,
           ),
           IconButton(
             tooltip: 'CSVを取り込む（表面,裏面）',
@@ -757,142 +768,120 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
     });
   }
 
-  /// Print image -> AI reads it -> CSV rows -> save CSV and/or add cards.
-  Future<void> _printToCsv() async {
-    final files = await FilePicker.pickFiles(type: FileType.image);
-    if (files.isEmpty || files.first.path == null) return;
-    final image = File(files.first.path!);
-    final settings = ref.read(libraryProvider)?.settings ?? AppSettings();
-    if (!mounted) return;
-    final consent = await showDialog<bool>(
+  /// Export cards as CSV (表,裏,教科,単元,形式) and share/save via share_plus.
+  /// [visible] is the currently filtered list; the user can also pick all cards.
+  Future<void> _exportCsv(List<Flashcard> visible) async {
+    final lib = ref.read(libraryProvider);
+    if (lib == null) return;
+    if (lib.cards.isEmpty) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('エクスポートするカードがありません')));
+      return;
+    }
+    final filterLabel = [
+      _subject ?? '全教科',
+      ?_deck,
+      if (_onlyDue) '復習期限のみ',
+    ].join(' / ');
+    final scope = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('プリント画像をAIに送信しますか？'),
-        content: const Text(
-          '画像を読み取って「問題,答え」のCSVを作ります。'
-          '設定したAIサービスへ画像が送信されます。読み取り結果は間違うことがあるので、保存前に確認してください。',
+        title: const Text('CSVエクスポート'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.filter_list_outlined),
+              title: const Text('表示中のカード'),
+              subtitle: Text('$filterLabel ・ ${visible.length} 枚'),
+              enabled: visible.isNotEmpty,
+              onTap: () => Navigator.pop(ctx, 'visible'),
+            ),
+            ListTile(
+              leading: const Icon(Icons.style_outlined),
+              title: const Text('全カード'),
+              subtitle: Text('${lib.cards.length} 枚'),
+              onTap: () => Navigator.pop(ctx, 'all'),
+            ),
+          ],
         ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
+            onPressed: () => Navigator.pop(ctx),
             child: const Text('キャンセル'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('送信する'),
           ),
         ],
       ),
     );
-    if (consent != true || !mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            CircularProgressIndicator(),
-            SizedBox(width: 16),
-            Text('プリントを読み取り中...'),
-          ],
-        ),
-      ),
-    );
+    if (scope == null || !mounted) return;
+    final target = scope == 'all'
+        ? (List<Flashcard>.of(lib.cards)..sort((a, b) {
+            final bySubject = a.subject.compareTo(b.subject);
+            if (bySubject != 0) return bySubject;
+            final byDeck = a.deck.compareTo(b.deck);
+            return byDeck != 0 ? byDeck : a.front.compareTo(b.front);
+          }))
+        : visible;
+    if (target.isEmpty) return;
+    final nameParts = scope == 'all'
+        ? ['暗記カード', '全件']
+        : [
+            '暗記カード',
+            ?_subject,
+            ?_deck,
+            if (_subject == null && _deck == null) '絞り込み',
+          ];
     try {
-      final answer = await AiService.askImage(
-        settings,
-        image,
-        'このプリント画像の内容を、暗記カード用のCSVにしてください。'
-        '各行は「問題,答え」の形式で、CSVだけを出力してください。説明文やコードブロックは不要です。'
-        '表や単語リストならそのまま行ごとに、用語と意味、英単語と日本語訳、問題と答えの対応で出力してください。'
-        '読み取れない部分は推測せず省略してください。',
-      );
-      if (!mounted) return;
-      Navigator.pop(context);
-      final rows = AiService.parseRows(answer);
-      if (rows.isEmpty) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('読み取れる行がありませんでした。画像を変えて試してください')),
-        );
-        return;
-      }
-      final deckCtrl = TextEditingController(text: 'プリント');
-      final action = await showDialog<String>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: Text('${rows.length} 行を読み取りました'),
-          content: SizedBox(
-            width: 560,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: deckCtrl,
-                  decoration: const InputDecoration(labelText: 'デッキ名'),
-                ),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: ListView.builder(
-                    shrinkWrap: true,
-                    itemCount: rows.length,
-                    itemBuilder: (_, i) => ListTile(
-                      dense: true,
-                      title: Text(rows[i][0]),
-                      subtitle: Text(rows[i][1]),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('キャンセル'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, 'csv'),
-              child: const Text('CSVを保存'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, 'both'),
-              child: const Text('CSV保存＋カード追加'),
-            ),
-          ],
+      final file = await ref
+          .read(storageProvider)
+          .exportFile('${nameParts.join('_')}.csv');
+      // BOM付きUTF-8 so Excel opens Japanese text without mojibake.
+      await file.writeAsBytes([
+        0xEF,
+        0xBB,
+        0xBF,
+        ...utf8.encode(_cardsToCsv(target)),
+      ], flush: true);
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'text/csv')],
+          subject: 'StudyNotes 暗記カードCSV',
         ),
       );
-      if (action == null || !mounted) return;
-      final storage = ref.read(storageProvider);
-      final csvFile = await storage.exportFile('${deckCtrl.text}.csv');
-      await csvFile.writeAsString(AiService.rowsToCsv(rows), encoding: utf8);
-      await PdfService.shareFile(csvFile, 'StudyNotes CSV');
-      if (action == 'both') {
-        ref.read(libraryProvider.notifier).mutate((lib) {
-          for (final r in rows) {
-            lib.cards.add(
-              Flashcard(front: r[0], back: r[1], deck: deckCtrl.text),
-            );
-          }
-        });
-      }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              action == 'both'
-                  ? 'CSVを保存して ${rows.length} 枚のカードを追加しました'
-                  : 'CSVを保存しました',
-            ),
-          ),
+          SnackBar(content: Text('${target.length} 枚のカードをCSVでエクスポートしました')),
         );
       }
     } catch (e) {
-      if (!mounted) return;
-      Navigator.pop(context);
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$e'.replaceAll('Bad state: ', ''))),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text('CSVのエクスポートに失敗しました: $e')));
+      }
     }
+  }
+
+  static String _cardsToCsv(List<Flashcard> cards) {
+    // Escape all 5 columns (表,裏,教科,単元,形式).
+    String esc(String v) => '"${v.replaceAll('"', '""')}"';
+    String kindLabel(String kind) => switch (kind) {
+      'flip' => 'めくる',
+      'choice' => '選択問題',
+      'fill' => '穴埋め（入力）',
+      _ => kind,
+    };
+    final lines = [
+      '表,裏,教科,単元,形式',
+      for (final c in cards)
+        [
+          c.front,
+          c.back,
+          c.subject,
+          c.deck,
+          kindLabel(c.kind),
+        ].map(esc).join(','),
+    ];
+    return '${lines.join('\r\n')}\r\n';
   }
 
   Future<void> _importCsv() async {
@@ -916,16 +905,204 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
       RegExp(r'\.(csv|tsv|txt)$'),
       '',
     );
+    await _previewAndImport(parseCardRows(text), deckName: deckName);
+  }
+
+  /// Paste CSV/TSV text (e.g. copied from ChatGPT) and import cards
+  /// after a preview. One card per line: 表,裏 (tab also works).
+  Future<void> _pasteCsv() async {
+    final textCtrl = TextEditingController();
+    final deckCtrl = TextEditingController(text: _deck ?? '貼り付け');
+    final subjectCtrl = TextEditingController(text: _subject ?? 'その他');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) {
+          final rows = parseCardRows(textCtrl.text);
+          return AlertDialog(
+            title: const Text('CSVを貼り付けて取り込む'),
+            content: SizedBox(
+              width: 560,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    '1行に1枚、「表,裏」の形で貼り付けてください。'
+                    'ChatGPTの出力（コードブロックや表形式）もそのまま貼れます。',
+                    style: TextStyle(fontSize: 12.5, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: textCtrl,
+                    maxLines: 8,
+                    autofocus: true,
+                    onChanged: (_) => setLocal(() {}),
+                    decoration: const InputDecoration(
+                      border: OutlineInputBorder(),
+                      hintText: 'apple,りんご\nbanana,バナナ',
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: subjectCtrl,
+                          decoration: const InputDecoration(labelText: '教科'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: TextField(
+                          controller: deckCtrl,
+                          decoration: const InputDecoration(
+                            labelText: '単元（デッキ）',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    rows.isEmpty ? '取り込める行がまだありません' : '${rows.length} 枚を取り込めます',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  if (rows.isNotEmpty)
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: rows.length > 20 ? 20 : rows.length,
+                        itemBuilder: (_, i) => ListTile(
+                          dense: true,
+                          title: Text(rows[i][0]),
+                          subtitle: Text(rows[i][1]),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('キャンセル'),
+              ),
+              FilledButton(
+                onPressed: rows.isEmpty ? null : () => Navigator.pop(ctx, true),
+                child: Text('${rows.length} 枚を取り込む'),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok != true || !mounted) return;
+    _addRows(
+      parseCardRows(textCtrl.text),
+      subject: subjectCtrl.text.trim().isEmpty
+          ? 'その他'
+          : subjectCtrl.text.trim(),
+      deck: deckCtrl.text.trim().isEmpty ? '貼り付け' : deckCtrl.text.trim(),
+    );
+  }
+
+  /// Preview parsed rows, then add them as cards on confirmation.
+  Future<void> _previewAndImport(
+    List<List<String>> rows, {
+    required String deckName,
+  }) async {
+    if (rows.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('取り込める行がありませんでした（表,裏 の形が必要です）')),
+        );
+      }
+      return;
+    }
+    final deckCtrl = TextEditingController(text: deckName);
+    final subjectCtrl = TextEditingController(text: _subject ?? 'その他');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${rows.length} 枚を取り込みますか？'),
+        content: SizedBox(
+          width: 560,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: subjectCtrl,
+                      decoration: const InputDecoration(labelText: '教科'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: TextField(
+                      controller: deckCtrl,
+                      decoration: const InputDecoration(labelText: '単元（デッキ）'),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Flexible(
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  itemCount: rows.length > 20 ? 20 : rows.length,
+                  itemBuilder: (_, i) => ListTile(
+                    dense: true,
+                    title: Text(rows[i][0]),
+                    subtitle: Text(rows[i][1]),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('取り込む'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    _addRows(
+      rows,
+      subject: subjectCtrl.text.trim().isEmpty
+          ? 'その他'
+          : subjectCtrl.text.trim(),
+      deck: deckCtrl.text.trim().isEmpty ? deckName : deckCtrl.text.trim(),
+    );
+  }
+
+  void _addRows(
+    List<List<String>> rows, {
+    required String subject,
+    required String deck,
+  }) {
     var added = 0;
     ref.read(libraryProvider.notifier).mutate((lib) {
-      for (final line in const LineSplitter().convert(text)) {
-        final sep = line.contains('\t') ? '\t' : ',';
-        final parts = line.split(sep);
-        if (parts.length < 2) continue;
-        final front = parts[0].trim().replaceAll('"', '');
-        final back = parts.sublist(1).join(sep).trim().replaceAll('"', '');
-        if (front.isEmpty || front == 'front' || front == '表面') continue;
-        lib.cards.add(Flashcard(front: front, back: back, deck: deckName));
+      for (final r in rows) {
+        lib.cards.add(
+          Flashcard(
+            front: r[0],
+            back: r[1],
+            // Extra columns from this app's own export win over the
+            // dialog values when present.
+            subject: r.length > 2 && r[2].isNotEmpty ? r[2] : subject,
+            deck: r.length > 3 && r[3].isNotEmpty ? r[3] : deck,
+          ),
+        );
         added++;
       }
     });

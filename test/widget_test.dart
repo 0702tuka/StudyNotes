@@ -18,6 +18,7 @@ void main() {
   setUp(() async {
     tmp = await Directory.systemTemp.createTemp('studynote_widget');
     storage = Storage(rootOverride: tmp);
+    EditorScreen.openTabs.clear();
     note = Note(title: '数学ノート', subject: '数学');
     await storage.save(Library(notes: [note]));
   });
@@ -209,6 +210,47 @@ void main() {
       ),
       findsNothing,
     );
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('cannot draw on the ruler body, edge snaps straight', (
+    tester,
+  ) async {
+    await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.straighten));
+    await tester.pump();
+    final center = tester.getCenter(find.byType(EditorScreen));
+    // Start on the ruler body (its center): no stroke is created.
+    var gesture = await tester.startGesture(
+      center + const Offset(0, 24),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(80, 0));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.strokes, isEmpty);
+    // Start near the top edge: snapped straight line is created.
+    gesture = await tester.startGesture(
+      center + const Offset(-80, -4),
+      kind: PointerDeviceKind.mouse,
+    );
+    await gesture.moveBy(const Offset(160, 12));
+    await gesture.up();
+    await tester.pump();
+    expect(note.pages.single.strokes.length, 1);
+    final ys = note.pages.single.strokes.single.points.map((p) => p.y).toSet();
+    expect(ys.length, 1); // perfectly straight on the edge
+    await tester.pump(const Duration(milliseconds: 800));
+  });
+
+  testWidgets('alarm tab opens from navigation', (tester) async {
+    await tester.pumpWidget(app(const HomeScreen()));
+    await tester.pump();
+    expect(find.text('アラーム'), findsOneWidget);
+    await tester.tap(find.text('アラーム'));
+    await tester.pump();
+    expect(find.text('アラームを追加'), findsOneWidget);
     await tester.pump(const Duration(milliseconds: 800));
   });
 }

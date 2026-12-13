@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/models.dart';
 import '../services/alarm_service.dart';
 import '../services/library_provider.dart';
+import 'alarm_screen.dart';
 
 enum _Mode { pomodoro, countdown, stopwatch }
 
@@ -23,6 +24,9 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
   int _breakMinutes = 5;
   bool _onBreak = false;
   int _remaining = 25 * 60;
+
+  /// Free timer (カウントダウン改め「タイマー」) duration in seconds.
+  int _timerSeconds = 25 * 60;
   int _elapsed = 0;
   bool _running = false;
   Timer? _timer;
@@ -30,7 +34,6 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
 
   /// Ticks every second so the alarm remaining time stays fresh.
   Timer? _clock;
-  bool _previewing = false;
 
   @override
   void initState() {
@@ -40,9 +43,11 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
     });
   }
 
-  int get _total => _mode == _Mode.stopwatch
-      ? 0
-      : (_onBreak ? _breakMinutes : _focusMinutes) * 60;
+  int get _total => switch (_mode) {
+    _Mode.stopwatch => 0,
+    _Mode.countdown => _timerSeconds,
+    _Mode.pomodoro => (_onBreak ? _breakMinutes : _focusMinutes) * 60,
+  };
 
   String get _display {
     final s = _mode == _Mode.stopwatch ? _elapsed : _remaining;
@@ -58,7 +63,9 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
       _running = false;
       _elapsed = 0;
       _onBreak = false;
-      _remaining = _focusMinutes * 60;
+      _remaining = _mode == _Mode.countdown
+          ? _timerSeconds
+          : _focusMinutes * 60;
       _startedAt = null;
     });
   }
@@ -113,7 +120,7 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.timer_off_outlined, size: 44),
         title: const Text('時間になりました'),
-        content: const Text('カウントダウンが終わりました。お疲れさま！'),
+        content: const Text('タイマーが終わりました。お疲れさま！'),
         actions: [
           FilledButton(
             onPressed: () => Navigator.pop(ctx),
@@ -149,7 +156,6 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
   void dispose() {
     _timer?.cancel();
     _clock?.cancel();
-    if (_previewing) AlarmPlayer.instance.stop();
     super.dispose();
   }
 
@@ -187,7 +193,7 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
           SegmentedButton<_Mode>(
             segments: const [
               ButtonSegment(value: _Mode.pomodoro, label: Text('ポモドーロ')),
-              ButtonSegment(value: _Mode.countdown, label: Text('カウントダウン')),
+              ButtonSegment(value: _Mode.countdown, label: Text('タイマー')),
               ButtonSegment(value: _Mode.stopwatch, label: Text('ストップウォッチ')),
             ],
             selected: {_mode},
@@ -263,18 +269,55 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
             ],
           ),
           const SizedBox(height: 24),
-          Wrap(
-            spacing: 8,
-            children: [
-              for (final s in subjectColors.keys)
-                ChoiceChip(
-                  label: Text(s),
-                  selected: _subject == s,
-                  onSelected: (_) => setState(() => _subject = s),
-                ),
-            ],
+          Builder(
+            builder: (ctx) {
+              // Subjects are the user's folder names; fall back to the
+              // subject presets when no folder exists yet.
+              final folderNames = <String>{for (final f in lib.folders) f.name}
+                  .toList();
+              final options = folderNames.isNotEmpty
+                  ? folderNames
+                  : subjectColors.keys.toList();
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    folderNames.isNotEmpty ? 'フォルダ' : '教科',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final s in options)
+                        ChoiceChip(
+                          label: Text(s),
+                          selected: _subject == s,
+                          onSelected: (_) => setState(() => _subject = s),
+                        ),
+                      if (!options.contains(_subject))
+                        ChoiceChip(
+                          label: Text(_subject),
+                          selected: true,
+                          onSelected: (_) {},
+                        ),
+                      ActionChip(
+                        avatar: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('自由入力'),
+                        onPressed: _customSubject,
+                      ),
+                    ],
+                  ),
+                ],
+              );
+            },
           ),
-          if (_mode != _Mode.stopwatch) ...[
+          if (_mode == _Mode.countdown) ...[
+            const SizedBox(height: 16),
+            _timerDurationPicker(),
+          ],
+          if (_mode == _Mode.pomodoro) ...[
             const SizedBox(height: 16),
             Row(
               children: [
@@ -374,7 +417,14 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
                       child: LinearProgressIndicator(
                         value: e.value / maxSubject,
                         minHeight: 12,
-                        color: Color(subjectColors[e.key] ?? 0xFF8A93A6),
+                        color: Color(
+                          lib.folders
+                                  .where((f) => f.name == e.key)
+                                  .firstOrNull
+                                  ?.colorValue ??
+                              subjectColors[e.key] ??
+                              0xFF8A93A6,
+                        ),
                         backgroundColor: Colors.grey.shade200,
                       ),
                     ),
@@ -386,6 +436,139 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _customSubject() async {
+    final ctrl = TextEditingController(text: _subject);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('名前を自由入力'),
+        content: TextField(
+          controller: ctrl,
+          decoration: const InputDecoration(labelText: 'フォルダ名・教科名'),
+          autofocus: true,
+          onSubmitted: (_) => Navigator.pop(ctx, true),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('決定'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true && ctrl.text.trim().isNotEmpty) {
+      setState(() => _subject = ctrl.text.trim());
+    }
+  }
+
+  /// Timer duration: presets plus a free 時・分・秒 input.
+  Widget _timerDurationPicker() {
+    const presets = [60, 180, 300, 600, 900, 1500, 1800, 2700, 3600, 5400];
+    String label(int sec) => sec < 3600
+        ? '${sec ~/ 60}分'
+        : '${sec ~/ 3600}時間${sec % 3600 == 0 ? '' : '${(sec % 3600) ~/ 60}分'}';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text('時間', style: TextStyle(fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            for (final sec in presets)
+              ChoiceChip(
+                label: Text(label(sec)),
+                selected: _timerSeconds == sec,
+                onSelected: _running
+                    ? null
+                    : (_) => setState(() {
+                        _timerSeconds = sec;
+                        _remaining = sec;
+                      }),
+              ),
+            ActionChip(
+              avatar: const Icon(Icons.tune, size: 16),
+              label: const Text('自由に設定'),
+              onPressed: _running ? null : _customTimerDuration,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Future<void> _customTimerDuration() async {
+    var h = _timerSeconds ~/ 3600;
+    var m = (_timerSeconds % 3600) ~/ 60;
+    var sec = _timerSeconds % 60;
+    Widget field(String label, int value, int max, void Function(int) set) {
+      final ctrl = TextEditingController(text: '$value');
+      return Expanded(
+        child: TextField(
+          controller: ctrl,
+          keyboardType: TextInputType.number,
+          textAlign: TextAlign.center,
+          decoration: InputDecoration(
+            labelText: label,
+            border: const OutlineInputBorder(),
+          ),
+          onChanged: (t) {
+            final v = int.tryParse(t) ?? 0;
+            set(v.clamp(0, max));
+          },
+        ),
+      );
+    }
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: const Text('タイマーの時間'),
+          content: Row(
+            children: [
+              field('時間', h, 99, (v) => h = v),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Text(':'),
+              ),
+              field('分', m, 59, (v) => m = v),
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 6),
+                child: Text(':'),
+              ),
+              field('秒', sec, 59, (v) => sec = v),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('決定'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok == true) {
+      final total = h * 3600 + m * 60 + sec;
+      if (total > 0) {
+        setState(() {
+          _timerSeconds = total;
+          _remaining = total;
+        });
+      }
+    }
   }
 
   Widget _alarmCard(Library lib) {
@@ -465,7 +648,15 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
                 Text('音：${sound.name}'),
                 const Spacer(),
                 OutlinedButton.icon(
-                  onPressed: () => _pickAlarmSound(lib),
+                  onPressed: () async {
+                    final picked = await pickAlarmSound(
+                      context,
+                      current: settings.alarmSoundId,
+                    );
+                    if (picked != null) {
+                      notifier.mutate((l) => l.settings.alarmSoundId = picked);
+                    }
+                  },
                   icon: const Icon(Icons.library_music_outlined),
                   label: const Text('音を選ぶ・試聴'),
                 ),
@@ -475,87 +666,6 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
         ),
       ),
     );
-  }
-
-  Future<void> _pickAlarmSound(Library lib) async {
-    final notifier = ref.read(libraryProvider.notifier);
-    var selected = lib.settings.alarmSoundId;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-      ),
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setLocal) => SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    const Text(
-                      'アラーム音',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const Spacer(),
-                    FilledButton(
-                      onPressed: () => Navigator.pop(ctx),
-                      child: const Text('完了'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Flexible(
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final sound in alarmSounds)
-                        ListTile(
-                          leading: Icon(
-                            selected == sound.id
-                                ? Icons.check_circle
-                                : Icons.circle_outlined,
-                            color: selected == sound.id
-                                ? Theme.of(ctx).colorScheme.primary
-                                : null,
-                          ),
-                          title: Text(sound.name),
-                          trailing: IconButton(
-                            tooltip: '試聴',
-                            icon: const Icon(Icons.play_arrow),
-                            onPressed: () {
-                              _previewing = true;
-                              AlarmPlayer.instance.play(sound.id, loop: false);
-                            },
-                          ),
-                          onTap: () {
-                            setLocal(() => selected = sound.id);
-                            notifier.mutate(
-                              (l) => l.settings.alarmSoundId = sound.id,
-                            );
-                            _previewing = true;
-                            AlarmPlayer.instance.play(sound.id, loop: false);
-                          },
-                        ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-    if (_previewing) {
-      await AlarmPlayer.instance.stop();
-      _previewing = false;
-    }
   }
 
   Widget _statCard(String label, int seconds) {

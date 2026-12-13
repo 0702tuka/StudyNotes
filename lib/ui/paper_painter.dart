@@ -145,6 +145,9 @@ class PagePainter extends CustomPainter {
     this.selectedStrokeIds = const {},
     this.redSheet = false,
     this.revealedIds = const {},
+    this.hideColorValue = 0xFFE05252,
+    this.templateImage,
+    this.highlightedStrokeIds = const {},
   });
 
   final NotePage page;
@@ -157,9 +160,30 @@ class PagePainter extends CustomPainter {
   final bool redSheet;
   final Set<String> revealedIds;
 
-  static bool isReddish(int colorValue) {
-    final c = Color(colorValue);
-    return c.r > 0.6 && c.g < 0.45 && c.b < 0.45;
+  /// Color hidden by the sheet (user-selectable; default red).
+  final int hideColorValue;
+
+  /// Custom template background image (already decoded/rendered).
+  final ui.Image? templateImage;
+
+  /// Strokes highlighted during recording-synced playback.
+  final Set<String> highlightedStrokeIds;
+
+  static bool isReddish(int colorValue) =>
+      isHiddenColor(colorValue, 0xFFE05252);
+
+  /// True when [colorValue] is close in hue to [hideValue] (the color the
+  /// sheet hides). Pale/gray colors only match a pale/gray hide color.
+  static bool isHiddenColor(int colorValue, int hideValue) {
+    final c = HSVColor.fromColor(Color(colorValue));
+    final h = HSVColor.fromColor(Color(hideValue));
+    if (h.saturation < 0.2) {
+      return c.saturation < 0.2 && (c.value - h.value).abs() < 0.35;
+    }
+    if (c.saturation < 0.25 || c.value < 0.25) return false;
+    var diff = (c.hue - h.hue).abs() % 360;
+    if (diff > 180) diff = 360 - diff;
+    return diff < 28;
   }
 
   @override
@@ -250,13 +274,27 @@ class PagePainter extends CustomPainter {
         );
       }
     } else {
-      paintPaper(
-        canvas,
-        full,
-        page.paper,
-        Color(page.lineColorValue),
-        page.spacing,
-      );
+      if (templateImage != null) {
+        canvas.drawImageRect(
+          templateImage!,
+          Rect.fromLTWH(
+            0,
+            0,
+            templateImage!.width.toDouble(),
+            templateImage!.height.toDouble(),
+          ),
+          full,
+          Paint()..filterQuality = FilterQuality.medium,
+        );
+      } else {
+        paintPaper(
+          canvas,
+          full,
+          page.paper,
+          Color(page.lineColorValue),
+          page.spacing,
+        );
+      }
     }
 
     // Highlighters under other ink.
@@ -265,10 +303,22 @@ class PagePainter extends CustomPainter {
     }
     for (final s in page.strokes) {
       if (s.pen == PenType.highlighter) continue;
-      if (redSheet && isReddish(s.colorValue) && !revealedIds.contains(s.id)) {
+      if (redSheet &&
+          isHiddenColor(s.colorValue, hideColorValue) &&
+          !revealedIds.contains(s.id)) {
         continue; // hidden by the red sheet
       }
       paintStroke(canvas, s);
+      if (highlightedStrokeIds.contains(s.id)) {
+        final b = s.bounds;
+        canvas.drawRect(
+          Rect.fromLTRB(b.left - 8, b.top - 8, b.right + 8, b.bottom + 8),
+          Paint()
+            ..color = const Color(0xFFFFB300).withValues(alpha: 0.35)
+            ..style = PaintingStyle.fill,
+        );
+        paintStroke(canvas, s);
+      }
       if (selectedStrokeIds.contains(s.id)) {
         final b = s.bounds;
         canvas.drawRect(
@@ -283,14 +333,42 @@ class PagePainter extends CustomPainter {
     if (liveStroke != null) paintStroke(canvas, liveStroke!);
 
     for (final t in page.texts) {
-      if (redSheet && isReddish(t.colorValue) && !revealedIds.contains(t.id)) {
+      if (redSheet &&
+          isHiddenColor(t.colorValue, hideColorValue) &&
+          !revealedIds.contains(t.id)) {
         continue;
       }
+      final available = (size.width - t.x).clamp(40, double.infinity);
       final tp = TextPainter(
-        text: TextSpan(text: t.text, style: textItemStyle(t)),
+        text: TextSpan(text: displayText(t), style: textItemStyle(t)),
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: (size.width - t.x).clamp(40, double.infinity));
+        textAlign: textItemAlign(t),
+      )..layout(maxWidth: textBoxWidth(t, available.toDouble()));
       tp.paint(canvas, Offset(t.x, t.y));
+    }
+
+    // Marker masks: covered in sheet mode until tapped, translucent
+    // otherwise so they can be found and edited.
+    for (final m in page.masks) {
+      final rect = Rect.fromLTWH(m.x, m.y, m.width, m.height);
+      if (redSheet && !revealedIds.contains(m.id)) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+          Paint()..color = Color(m.colorValue),
+        );
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+          Paint()..color = Color(m.colorValue).withValues(alpha: 0.35),
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, const Radius.circular(6)),
+          Paint()
+            ..color = Color(m.colorValue)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.5,
+        );
+      }
     }
 
     if (lassoPolygon != null && lassoPolygon!.length > 1) {
@@ -310,4 +388,35 @@ class PagePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(PagePainter old) => true;
+}
+
+/// Live layer painted above the (cached) page surface while drawing:
+/// only the in-progress stroke / lasso, in fast mode. Keeping this
+/// separate means pointer moves never repaint the paper, PDF image,
+/// committed strokes or texts — that full repaint was the pen lag.
+class LiveInkPainter extends CustomPainter {
+  LiveInkPainter({this.liveStroke, this.lassoPolygon});
+  final Stroke? liveStroke;
+  final List<InkPoint>? lassoPolygon;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (liveStroke != null) paintStroke(canvas, liveStroke!, fast: true);
+    if (lassoPolygon != null && lassoPolygon!.length > 1) {
+      final path = Path()..moveTo(lassoPolygon!.first.x, lassoPolygon!.first.y);
+      for (final p in lassoPolygon!.skip(1)) {
+        path.lineTo(p.x, p.y);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = const Color(0xFF4C7DD9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(LiveInkPainter old) => true;
 }

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
+import '../services/holidays.dart';
 import '../services/library_provider.dart';
 import 'theme.dart';
 
@@ -46,6 +47,10 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     final dayTasks = lib.tasks
         .where((t) => t.date != null && sameDay(t.date!, _selected))
         .toList();
+    final dayLabels = lib.dayLabels
+        .where((l) => sameDay(l.date, _selected))
+        .toList();
+    final selectedHoliday = holidayName(_selected);
     final dayEvents =
         lib.events.where((e) => sameDay(e.date, _selected)).toList()
           ..sort((a, b) {
@@ -80,6 +85,53 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
             '${_selected.month}月${_selected.day}日（${_weekdayLabel(_selected)}）の予定',
             style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
           ),
+          if (selectedHoliday != null)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.celebration_outlined,
+                    size: 18,
+                    color: Colors.red.shade400,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    selectedHoliday,
+                    style: TextStyle(
+                      color: Colors.red.shade400,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (dayLabels.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final label in dayLabels)
+                    InputChip(
+                      label: Text(label.text),
+                      backgroundColor: Color(label.colorValue)
+                          .withValues(alpha: 0.28),
+                      side: BorderSide(color: Color(label.colorValue)),
+                      onPressed: () =>
+                          _labelDialog(context, ref, existing: label),
+                      onDeleted: () => ref
+                          .read(libraryProvider.notifier)
+                          .mutate(
+                            (lib) => lib.dayLabels.removeWhere(
+                              (l) => l.id == label.id,
+                            ),
+                          ),
+                    ),
+                ],
+              ),
+            ),
           const SizedBox(height: 8),
           if (dayExams.isEmpty && dayEvents.isEmpty && dayTasks.isEmpty)
             const Padding(
@@ -117,6 +169,11 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                 onPressed: () => _addExam(context, ref, initialDate: _selected),
                 icon: const Icon(Icons.school_outlined),
                 label: const Text('テストを追加'),
+              ),
+              TextButton.icon(
+                onPressed: () => _labelDialog(context, ref),
+                icon: const Icon(Icons.label_outline),
+                label: const Text('ラベルを貼る'),
               ),
             ],
           ),
@@ -275,6 +332,8 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
       (t) => t.date != null && sameDay(t.date!, day) && !t.done,
     );
     final dayEvents = lib.events.where((e) => sameDay(e.date, day)).toList();
+    final holiday = holidayName(day);
+    final dayLabels = lib.dayLabels.where((l) => sameDay(l.date, day)).toList();
     return InkWell(
       borderRadius: BorderRadius.circular(12),
       onTap: () => setState(() {
@@ -282,7 +341,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
         if (!inMonth) _month = DateTime(day.year, day.month);
       }),
       child: Container(
-        height: 52,
+        height: 64,
         margin: const EdgeInsets.all(1),
         decoration: BoxDecoration(
           color: isSelected
@@ -306,7 +365,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                     ? FontWeight.w800
                     : FontWeight.w500,
                 color: inMonth
-                    ? (day.weekday == DateTime.sunday
+                    ? (holiday != null || day.weekday == DateTime.sunday
                           ? Colors.red.shade400
                           : day.weekday == DateTime.saturday
                           ? Colors.blue.shade400
@@ -356,6 +415,42 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                     ),
                 ],
               ),
+            ),
+            SizedBox(
+              height: 14,
+              child: holiday != null
+                  ? Text(
+                      holiday,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 9,
+                        color: Colors.red.shade400,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    )
+                  : dayLabels.isNotEmpty
+                  ? Container(
+                      margin: const EdgeInsets.symmetric(horizontal: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      decoration: BoxDecoration(
+                        color: Color(dayLabels.first.colorValue)
+                            .withValues(alpha: 0.35),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        dayLabels.length > 1
+                            ? '${dayLabels.first.text} +${dayLabels.length - 1}'
+                            : dayLabels.first.text,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    )
+                  : null,
             ),
           ],
         ),
@@ -495,12 +590,140 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     );
   }
 
+  /// Add/edit a colored label stuck on the selected day.
+  Future<void> _labelDialog(
+    BuildContext context,
+    WidgetRef ref, {
+    DayLabel? existing,
+  }) async {
+    final ctrl = TextEditingController(text: existing?.text ?? '');
+    var colorValue = existing?.colorValue ?? _eventColors[1];
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: Text(existing == null ? 'ラベルを貼る' : 'ラベルを編集'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _dateLabel(existing?.date ?? _selected),
+                style: const TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: ctrl,
+                decoration: const InputDecoration(
+                  labelText: 'ラベルの文字（例: 提出日、遠足、締切）',
+                ),
+                autofocus: true,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (_) => Navigator.pop(ctx, true),
+              ),
+              const SizedBox(height: 14),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final c in _eventColors)
+                    InkWell(
+                      onTap: () => setState(() => colorValue = c),
+                      borderRadius: BorderRadius.circular(999),
+                      child: Container(
+                        width: 32,
+                        height: 32,
+                        decoration: BoxDecoration(
+                          color: Color(c),
+                          shape: BoxShape.circle,
+                          border: Border.all(
+                            color: colorValue == c
+                                ? Colors.black87
+                                : Colors.black12,
+                            width: colorValue == c ? 2.5 : 1,
+                          ),
+                        ),
+                        child: colorValue == c
+                            ? const Icon(
+                                Icons.check,
+                                size: 16,
+                                color: Colors.white,
+                              )
+                            : null,
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 14),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 5,
+                ),
+                decoration: BoxDecoration(
+                  color: Color(colorValue).withValues(alpha: 0.3),
+                  border: Border.all(color: Color(colorValue)),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  ctrl.text.trim().isEmpty ? 'プレビュー' : ctrl.text.trim(),
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            if (existing != null)
+              TextButton(
+                onPressed: () {
+                  Navigator.pop(ctx, false);
+                  ref
+                      .read(libraryProvider.notifier)
+                      .mutate(
+                        (lib) => lib.dayLabels.removeWhere(
+                          (l) => l.id == existing.id,
+                        ),
+                      );
+                },
+                child: const Text('はがす', style: TextStyle(color: Colors.red)),
+              ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('キャンセル'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(existing == null ? '貼る' : '保存'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || ctrl.text.trim().isEmpty) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      if (existing == null) {
+        lib.dayLabels.add(
+          DayLabel(
+            date: _selected,
+            text: ctrl.text.trim(),
+            colorValue: colorValue,
+          ),
+        );
+      } else {
+        existing
+          ..text = ctrl.text.trim()
+          ..colorValue = colorValue;
+      }
+    });
+  }
+
   Future<void> _addExam(
     BuildContext context,
     WidgetRef ref, {
     DateTime? initialDate,
   }) async {
     final titleCtrl = TextEditingController();
+    final subjectCtrl = TextEditingController();
     var subject = '数学';
     var date = initialDate ?? DateTime.now().add(const Duration(days: 14));
     final ok = await showDialog<bool>(
@@ -519,6 +742,14 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                 autofocus: true,
               ),
               const SizedBox(height: 12),
+              TextField(
+                controller: subjectCtrl,
+                decoration: const InputDecoration(
+                  labelText: '教科を自由入力（空欄なら下の選択）',
+                  hintText: '例: 情報、家庭科、英検',
+                ),
+              ),
+              const SizedBox(height: 4),
               Row(
                 children: [
                   DropdownButton<String>(
@@ -564,7 +795,13 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     if (ok == true && titleCtrl.text.trim().isNotEmpty) {
       ref.read(libraryProvider.notifier).mutate((lib) {
         lib.exams.add(
-          Exam(title: titleCtrl.text.trim(), date: date, subject: subject),
+          Exam(
+            title: titleCtrl.text.trim(),
+            date: date,
+            subject: subjectCtrl.text.trim().isEmpty
+                ? subject
+                : subjectCtrl.text.trim(),
+          ),
         );
       });
       setState(() {

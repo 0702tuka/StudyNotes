@@ -146,24 +146,121 @@ class _ColorPaletteDialogState extends State<_ColorPaletteDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: Text(widget.title),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+      contentPadding: const EdgeInsets.fromLTRB(24, 14, 24, 8),
+      title: Row(
+        children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 200),
+            width: 34,
+            height: 34,
+            decoration: BoxDecoration(
+              color: Color(_argb),
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2.5),
+              boxShadow: [
+                BoxShadow(
+                  color: Color(_argb).withValues(alpha: 0.55),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  widget.title,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+                Text(
+                  colorToHex(_argb),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: scheme.onSurfaceVariant,
+                    letterSpacing: 1.2,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
       content: SizedBox(
         width: 360,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: true, label: Text('自由に作る')),
-                  ButtonSegment(value: false, label: Text('色一覧')),
-                ],
-                selected: {_picker},
-                onSelectionChanged: (s) => setState(() => _picker = s.first),
+              Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHighest,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Row(
+                  children: [
+                    for (final (value, label) in const [
+                      (true, '自由に作る'),
+                      (false, '色一覧'),
+                    ])
+                      Expanded(
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () => setState(() => _picker = value),
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOut,
+                            padding: const EdgeInsets.symmetric(vertical: 9),
+                            decoration: BoxDecoration(
+                              color: _picker == value
+                                  ? scheme.surface
+                                  : Colors.transparent,
+                              borderRadius: BorderRadius.circular(999),
+                              boxShadow: _picker == value
+                                  ? const [
+                                      BoxShadow(
+                                        color: Colors.black12,
+                                        blurRadius: 8,
+                                        offset: Offset(0, 2),
+                                      ),
+                                    ]
+                                  : null,
+                            ),
+                            child: Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                color: _picker == value
+                                    ? scheme.primary
+                                    : scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 16),
-              if (_picker) _buildPicker() else _buildSwatches(),
+              const SizedBox(height: 18),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 240),
+                switchInCurve: Curves.easeOut,
+                child: KeyedSubtree(
+                  key: ValueKey(_picker),
+                  child: _picker ? _buildPicker() : _buildSwatches(),
+                ),
+              ),
             ],
           ),
         ),
@@ -195,58 +292,70 @@ class _ColorPaletteDialogState extends State<_ColorPaletteDialog> {
             return GestureDetector(
               onPanDown: (d) => update(d.localPosition),
               onPanUpdate: (d) => update(d.localPosition),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(14),
-                child: SizedBox(
-                  width: w,
-                  height: h,
-                  child: Stack(
-                    children: [
-                      Positioned.fill(child: ColoredBox(color: hueColor)),
-                      const Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              colors: [Colors.white, Colors.transparent],
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(20),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black26,
+                      blurRadius: 16,
+                      offset: Offset(0, 6),
+                    ),
+                  ],
+                ),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(20),
+                  child: SizedBox(
+                    width: w,
+                    height: h,
+                    child: Stack(
+                      children: [
+                        Positioned.fill(child: ColoredBox(color: hueColor)),
+                        const Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: [Colors.white, Colors.transparent],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      const Positioned.fill(
-                        child: DecoratedBox(
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [Colors.transparent, Colors.black],
+                        const Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [Colors.transparent, Colors.black],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      Positioned(
-                        left: _sat * w - 13,
-                        top: (1 - _val) * h - 13,
-                        child: Container(
-                          width: 26,
-                          height: 26,
-                          decoration: BoxDecoration(
-                            color: Color(_argb),
-                            shape: BoxShape.circle,
-                            border: Border.all(color: Colors.white, width: 3),
-                            boxShadow: const [
-                              BoxShadow(color: Colors.black38, blurRadius: 4),
-                            ],
+                        Positioned(
+                          left: _sat * w - 13,
+                          top: (1 - _val) * h - 13,
+                          child: Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: Color(_argb),
+                              shape: BoxShape.circle,
+                              border: Border.all(color: Colors.white, width: 3),
+                              boxShadow: const [
+                                BoxShadow(color: Colors.black38, blurRadius: 4),
+                              ],
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
             );
           },
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 16),
         // Hue bar.
         LayoutBuilder(
           builder: (ctx, constraints) {
@@ -305,23 +414,43 @@ class _ColorPaletteDialogState extends State<_ColorPaletteDialog> {
         const SizedBox(height: 16),
         Row(
           children: [
-            Container(
-              width: 44,
-              height: 44,
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: 48,
+              height: 48,
               decoration: BoxDecoration(
-                color: Color(_argb),
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(_argb).withValues(alpha: 0.75), Color(_argb)],
+                ),
                 shape: BoxShape.circle,
-                border: Border.all(color: Colors.black12),
+                border: Border.all(color: Colors.white, width: 2.5),
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(_argb).withValues(alpha: 0.5),
+                    blurRadius: 14,
+                    offset: const Offset(0, 5),
+                  ),
+                ],
               ),
             ),
             const SizedBox(width: 12),
             Expanded(
               child: TextField(
                 controller: _hex,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   labelText: '16進数',
                   hintText: '#FF0000',
-                  border: OutlineInputBorder(),
+                  filled: true,
+                  fillColor: Theme.of(context)
+                      .colorScheme
+                      .surfaceContainerHighest
+                      .withValues(alpha: 0.6),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(16),
+                    borderSide: BorderSide.none,
+                  ),
                   isDense: true,
                 ),
                 inputFormatters: [
@@ -365,18 +494,27 @@ class _ColorPaletteDialogState extends State<_ColorPaletteDialog> {
               for (final c in group.colors)
                 InkWell(
                   onTap: () => _setColor(c),
-                  child: Container(
-                    width: 36,
-                    height: 36,
+                  borderRadius: BorderRadius.circular(999),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutBack,
+                    width: c == _argb ? 42 : 36,
+                    height: c == _argb ? 42 : 36,
                     decoration: BoxDecoration(
                       color: Color(c),
                       shape: BoxShape.circle,
                       border: Border.all(
-                        color: c == _argb
-                            ? Theme.of(context).colorScheme.primary
-                            : Colors.black12,
+                        color: c == _argb ? Colors.white : Colors.black12,
                         width: c == _argb ? 3 : 1,
                       ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: Color(c)
+                              .withValues(alpha: c == _argb ? 0.65 : 0.25),
+                          blurRadius: c == _argb ? 12 : 5,
+                          offset: const Offset(0, 3),
+                        ),
+                      ],
                     ),
                     child: c == _argb
                         ? Icon(
@@ -423,13 +561,27 @@ Widget groupedColorRows({
               InkWell(
                 onTap: () => onTap(c),
                 onLongPress: onLongPress == null ? null : () => onLongPress(c),
-                child: Container(
-                  width: 38,
-                  height: 38,
+                borderRadius: BorderRadius.circular(999),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutBack,
+                  width: selected == c ? 44 : 38,
+                  height: selected == c ? 44 : 38,
                   decoration: BoxDecoration(
                     color: Color(c),
                     shape: BoxShape.circle,
-                    border: Border.all(color: Colors.black12),
+                    border: Border.all(
+                      color: selected == c ? Colors.white : Colors.black12,
+                      width: selected == c ? 3 : 1,
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Color(c)
+                            .withValues(alpha: selected == c ? 0.65 : 0.25),
+                        blurRadius: selected == c ? 12 : 5,
+                        offset: const Offset(0, 3),
+                      ),
+                    ],
                   ),
                   child: trailing?.call(c),
                 ),

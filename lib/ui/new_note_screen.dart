@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -79,6 +81,9 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
   String _coverStyle = 'pop';
   int _coverColor = 0xFF2E9BE6;
   _PaperChoice _paperChoice = _categories['ベーシック']![1];
+
+  /// Selected user-registered template; null means built-in ruled paper.
+  CustomTemplate? _customTemplate;
   String _sizeName = 'A4大きめ';
   double _spacing = 32;
   bool _landscape = false;
@@ -94,6 +99,11 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
     final lib = ref.read(libraryProvider);
     if (lib == null) return;
     final folder = lib.folders.where((f) => f.id == _folderId).firstOrNull;
+    // Re-resolve against the library so a template deleted in the meantime
+    // is not applied to the new note.
+    final template = _customTemplate == null
+        ? null
+        : lib.templates.where((t) => t.id == _customTemplate!.id).firstOrNull;
     final (w, h) = _sizes[_sizeName]!;
     final note = Note(
       title: _title.text.trim().isEmpty ? '新しいノート' : _title.text.trim(),
@@ -109,6 +119,12 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
           paperColorValue: _paperChoice.paperColor,
           lineColorValue: _paperChoice.lineColor,
           spacing: _spacing,
+          templateImagePath: template != null && !template.isPdf
+              ? template.path
+              : null,
+          templatePdfPath: template != null && template.isPdf
+              ? template.path
+              : null,
         ),
       ],
     );
@@ -142,6 +158,84 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
           painter: _MiniPaperPainter(c, _spacing),
           size: Size.infinite,
         ),
+      ),
+    );
+  }
+
+  /// Preview of a user-registered template: the image itself, or an
+  /// icon + name for a PDF (whose first page becomes the background).
+  Widget _customTemplatePreview(CustomTemplate t, {double width = 120}) {
+    final aspect = _landscape ? 1.3 : 0.72;
+    return Container(
+      width: width,
+      height: width / aspect,
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.black12),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: t.isPdf
+            ? Padding(
+                padding: const EdgeInsets.all(8),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.picture_as_pdf_outlined,
+                      size: 36,
+                      color: Colors.black54,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      t.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontSize: 12,
+                        color: Colors.black87,
+                      ),
+                    ),
+                  ],
+                ),
+              )
+            : Image.file(
+                File(t.path),
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) => Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Icon(
+                        Icons.broken_image_outlined,
+                        size: 36,
+                        color: Colors.black54,
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        t.name,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: Colors.black87,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
       ),
     );
   }
@@ -272,10 +366,15 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                   children: [
                     const Text('用紙', style: TextStyle(color: Colors.grey)),
                     const SizedBox(height: 8),
-                    _paperPreview(_paperChoice, width: 137),
+                    if (_customTemplate != null)
+                      _customTemplatePreview(_customTemplate!, width: 137)
+                    else
+                      _paperPreview(_paperChoice, width: 137),
                     const SizedBox(height: 6),
                     Text(
-                      _paperChoice.label,
+                      _customTemplate?.name ?? _paperChoice.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -442,14 +541,19 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                       padding: const EdgeInsets.only(right: 14),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
-                        onTap: () => setState(() => _paperChoice = c),
+                        onTap: () => setState(() {
+                          _paperChoice = c;
+                          _customTemplate = null;
+                        }),
                         child: Column(
                           children: [
                             Container(
                               decoration: BoxDecoration(
                                 borderRadius: BorderRadius.circular(10),
                                 border: Border.all(
-                                  color: identical(_paperChoice, c)
+                                  color:
+                                      _customTemplate == null &&
+                                          identical(_paperChoice, c)
                                       ? scheme.primary
                                       : Colors.transparent,
                                   width: 3,
@@ -458,7 +562,8 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                               child: Stack(
                                 children: [
                                   _paperPreview(c, width: 96),
-                                  if (identical(_paperChoice, c))
+                                  if (_customTemplate == null &&
+                                      identical(_paperChoice, c))
                                     const Positioned(
                                       bottom: 6,
                                       left: 0,
@@ -481,6 +586,81 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
               ),
             ),
           ],
+          // User-registered templates (settings > 独自テンプレート)
+          const Padding(
+            padding: EdgeInsets.only(top: 18, bottom: 10),
+            child: Text(
+              '独自テンプレート',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+          ),
+          if (lib.templates.isEmpty)
+            const Text(
+              '設定画面の「独自テンプレート」から画像やPDFを登録すると、ここで用紙として選べます。',
+              style: TextStyle(color: Colors.grey, fontSize: 13),
+            )
+          else
+            SizedBox(
+              height: 168,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: [
+                  for (final t in lib.templates)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 14),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => setState(() {
+                          // Tap again to go back to built-in paper.
+                          _customTemplate = _customTemplate?.id == t.id
+                              ? null
+                              : t;
+                        }),
+                        child: Column(
+                          children: [
+                            Container(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: _customTemplate?.id == t.id
+                                      ? scheme.primary
+                                      : Colors.transparent,
+                                  width: 3,
+                                ),
+                              ),
+                              child: Stack(
+                                children: [
+                                  _customTemplatePreview(t, width: 96),
+                                  if (_customTemplate?.id == t.id)
+                                    const Positioned(
+                                      bottom: 6,
+                                      left: 0,
+                                      right: 0,
+                                      child: CircleAvatar(
+                                        radius: 12,
+                                        child: Icon(Icons.check, size: 16),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            SizedBox(
+                              width: 100,
+                              child: Text(
+                                t.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
         ],
       ),
     );

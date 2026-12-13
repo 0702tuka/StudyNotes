@@ -292,6 +292,61 @@ class SettingsScreen extends ConsumerWidget {
               },
             ),
           ),
+          const _Header('独自テンプレート'),
+          ListTile(
+            leading: const Icon(Icons.note_add_outlined),
+            title: const Text('画像・PDFをテンプレートに登録'),
+            subtitle: const Text('選んだファイルをアプリ内にコピーして保存します。新規ノート作成で用紙として選べます'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _addCustomTemplate(context, ref),
+          ),
+          if (lib.templates.isEmpty)
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                'まだ登録されていません。プリントや方眼用紙の画像・PDFを登録すると、新規ノートの用紙に使えます。',
+                style: TextStyle(color: Colors.grey, fontSize: 13),
+              ),
+            ),
+          for (final template in lib.templates)
+            ListTile(
+              leading: SizedBox(
+                width: 40,
+                height: 52,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: template.isPdf
+                      ? Container(
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest,
+                          child: const Icon(Icons.picture_as_pdf_outlined),
+                        )
+                      : Image.file(
+                          File(template.path),
+                          fit: BoxFit.cover,
+                          errorBuilder: (context, error, stackTrace) =>
+                              Container(
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .surfaceContainerHighest,
+                                child: const Icon(Icons.broken_image_outlined),
+                              ),
+                        ),
+                ),
+              ),
+              title: Text(
+                template.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(template.isPdf ? 'PDFテンプレート' : '画像テンプレート'),
+              trailing: IconButton(
+                tooltip: 'テンプレートを削除',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: () => _deleteCustomTemplate(context, ref, template),
+              ),
+            ),
           const _Header('ロック'),
           SwitchListTile(
             title: const Text('アプリロック'),
@@ -383,29 +438,6 @@ class SettingsScreen extends ConsumerWidget {
                   }
                 : null,
           ),
-          const _Header('AI学習支援'),
-          SwitchListTile(
-            title: const Text('AI機能を有効にする'),
-            subtitle: const Text(
-              '要約・問題生成・解説など。外部送信の前に必ず確認します。無効でもノート・暗記機能はすべて使えます',
-            ),
-            value: s.aiEnabled,
-            onChanged: (v) => update(() => s.aiEnabled = v),
-          ),
-          ListTile(
-            title: const Text('APIキー・モデル設定'),
-            subtitle: Text(
-              s.aiApiKey.isEmpty ? '未設定（自分のキーを入力）' : '設定済み ・ ${s.aiModel}',
-            ),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _aiKeyDialog(context, ref),
-          ),
-          ListTile(
-            title: const Text('AIプロバイダー'),
-            subtitle: Text(s.aiProvider),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => _aiProviderDialog(context, ref),
-          ),
           const _Header('クラウド同期（Supabase）'),
           SwitchListTile(
             title: const Text('クラウド同期を有効にする'),
@@ -494,7 +526,7 @@ class SettingsScreen extends ConsumerWidget {
             padding: EdgeInsets.all(16),
             child: Text(
               'Phase 1: 手書き・ノート管理・PDF余白追加・暗記カード・赤シート・学習タイマー\n'
-              '今後: 録音と文字起こし、OCR、手書き検索、クラウド同期、AI支援の接続',
+              'ChatGPTはタブから開けます（自分のアカウントでログインして使います）',
               style: TextStyle(color: Colors.grey, fontSize: 13),
             ),
           ),
@@ -503,49 +535,98 @@ class SettingsScreen extends ConsumerWidget {
     );
   }
 
-  Future<void> _aiKeyDialog(BuildContext context, WidgetRef ref) async {
-    final lib = ref.read(libraryProvider)!;
-    final key = TextEditingController(text: lib.settings.aiApiKey);
-    final model = TextEditingController(text: lib.settings.aiModel);
-    final base = TextEditingController(text: lib.settings.aiBaseUrl);
-    final transcribeModel = TextEditingController(
-      text: lib.settings.aiTranscribeModel,
+  /// Pick an image/PDF, ask for a display name, copy it into app storage
+  /// and register it as a custom paper template.
+  Future<void> _addCustomTemplate(BuildContext context, WidgetRef ref) async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['pdf', 'png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'],
     );
+    if (files.isEmpty || files.first.path == null) return;
+    final picked = files.first;
+    final sourcePath = picked.path!;
+    final dot = sourcePath.lastIndexOf('.');
+    final ext = dot >= 0 ? sourcePath.substring(dot + 1).toLowerCase() : '';
+    final isPdf = ext == 'pdf';
+    final defaultName = picked.name.replaceAll(RegExp(r'\.[^.]+$'), '').trim();
+    if (!context.mounted) return;
+    final nameController = TextEditingController(
+      text: defaultName.isEmpty ? 'テンプレート' : defaultName,
+    );
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('テンプレートの名前'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              isPdf ? 'PDFの1ページ目が用紙の背景になります。' : 'この画像が用紙の背景になります。',
+              style: const TextStyle(fontSize: 13, color: Colors.grey),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: nameController,
+              autofocus: true,
+              decoration: const InputDecoration(labelText: '名前'),
+              onSubmitted: (v) => Navigator.pop(ctx, v),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('キャンセル'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, nameController.text),
+            child: const Text('登録'),
+          ),
+        ],
+      ),
+    );
+    if (name == null) return;
+    try {
+      final dest = await ref
+          .read(storageProvider)
+          .importFile(sourcePath, 'templates');
+      final trimmed = name.trim();
+      ref.read(libraryProvider.notifier).mutate((lib) {
+        lib.templates.add(
+          CustomTemplate(
+            name: trimmed.isEmpty
+                ? (defaultName.isEmpty ? 'テンプレート' : defaultName)
+                : trimmed,
+            path: dest,
+            isPdf: isPdf,
+          ),
+        );
+      });
+      if (context.mounted) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('テンプレートを登録しました')));
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('ファイルを登録できませんでした。別のファイルでお試しください')),
+        );
+      }
+    }
+  }
+
+  Future<void> _deleteCustomTemplate(
+    BuildContext context,
+    WidgetRef ref,
+    CustomTemplate template,
+  ) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('AI接続設定'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: key,
-              obscureText: true,
-              decoration: const InputDecoration(labelText: 'APIキー（自分のキー）'),
-            ),
-            TextField(
-              controller: model,
-              decoration: const InputDecoration(labelText: 'モデル名'),
-            ),
-            TextField(
-              controller: base,
-              decoration: const InputDecoration(
-                labelText: 'APIベースURL（OpenAI互換）',
-              ),
-            ),
-            TextField(
-              controller: transcribeModel,
-              decoration: const InputDecoration(
-                labelText: '文字起こしモデル名',
-                hintText: 'whisper-1',
-              ),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'キーは端末内だけに保存されます。AI利用料はキーの持ち主に請求されます。',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
-            ),
-          ],
+        title: const Text('テンプレートを削除しますか？'),
+        content: Text(
+          '「${template.name}」の登録を削除します。作成済みのノートに使われている場合、そのノートの背景はそのまま残ります。',
         ),
         actions: [
           TextButton(
@@ -554,18 +635,36 @@ class SettingsScreen extends ConsumerWidget {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
+            child: const Text('削除'),
           ),
         ],
       ),
     );
-    if (ok == true) {
-      ref.read(libraryProvider.notifier).mutate((_) {
-        lib.settings.aiApiKey = key.text.trim();
-        lib.settings.aiModel = model.text.trim();
-        lib.settings.aiBaseUrl = base.text.trim();
-        lib.settings.aiTranscribeModel = transcribeModel.text.trim();
-      });
+    if (ok != true) return;
+    final lib = ref.read(libraryProvider);
+    if (lib == null) return;
+    // Keep the copied file while any existing note page still uses it as
+    // its background; only remove the file when nothing references it.
+    final inUse = lib.notes.any(
+      (n) => n.pages.any(
+        (p) =>
+            p.templateImagePath == template.path ||
+            p.templatePdfPath == template.path,
+      ),
+    );
+    ref.read(libraryProvider.notifier).mutate((l) {
+      l.templates.removeWhere((t) => t.id == template.id);
+    });
+    if (!inUse) {
+      try {
+        await File(template.path).delete();
+      } catch (_) {
+        // Registration is already removed; a leftover file is harmless.
+      }
+    }
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('テンプレートを削除しました')));
     }
   }
 
@@ -677,14 +776,13 @@ class SettingsScreen extends ConsumerWidget {
         ),
       );
       if (ok != true) return;
-      // Keep this device's connection settings and lock/AI keys: they are
+      // Keep this device's connection settings and lock: they are
       // device-local secrets and must not be overwritten by the cloud copy.
       final local = lib.settings;
       cloud.settings
         ..syncEnabled = local.syncEnabled
         ..syncUrl = local.syncUrl
         ..syncAnonKey = local.syncAnonKey
-        ..aiApiKey = local.aiApiKey
         ..lockEnabled = local.lockEnabled
         ..lockPinHash = local.lockPinHash
         ..biometricUnlockEnabled = local.biometricUnlockEnabled
@@ -784,36 +882,6 @@ class SettingsScreen extends ConsumerWidget {
           context,
         ).showSnackBar(const SnackBar(content: Text('バックアップファイルを読み込めませんでした')));
       }
-    }
-  }
-
-  Future<void> _aiProviderDialog(BuildContext context, WidgetRef ref) async {
-    final lib = ref.read(libraryProvider)!;
-    final options = ['未設定', 'OpenAI互換API（自分のキー）', 'Gemini（自分のキー）', 'ローカルAI'];
-    final picked = await showDialog<String>(
-      context: context,
-      builder: (ctx) => SimpleDialog(
-        title: const Text('AIプロバイダー'),
-        children: [
-          for (final o in options)
-            SimpleDialogOption(
-              onPressed: () => Navigator.pop(ctx, o),
-              child: Text(o),
-            ),
-          const Padding(
-            padding: EdgeInsets.all(16),
-            child: Text(
-              'APIキーはアプリに埋め込まず、端末の安全な保存領域にのみ保存する設計です（接続機能はPhase 4で実装）。',
-              style: TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-          ),
-        ],
-      ),
-    );
-    if (picked != null) {
-      ref.read(libraryProvider.notifier).mutate((_) {
-        lib.settings.aiProvider = picked;
-      });
     }
   }
 }

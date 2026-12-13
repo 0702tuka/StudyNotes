@@ -131,10 +131,9 @@ void main() {
   });
 
   group('models', () {
-    test('new settings and transcript round-trip, old JSON defaults', () {
+    test('new settings round-trip, old JSON (incl. removed AI keys) loads', () {
       final lib = Library(
         settings: AppSettings(
-          aiTranscribeModel: 'whisper-large',
           biometricUnlockEnabled: true,
           syncEnabled: true,
           syncUrl: 'https://x.supabase.co',
@@ -153,20 +152,26 @@ void main() {
       final restored = Library.fromJson(
         Map<String, dynamic>.from(jsonDecode(jsonEncode(lib.toJson())) as Map),
       );
-      expect(restored.settings.aiTranscribeModel, 'whisper-large');
       expect(restored.settings.biometricUnlockEnabled, isTrue);
       expect(restored.settings.syncEnabled, isTrue);
       expect(restored.settings.syncUrl, 'https://x.supabase.co');
       expect(restored.settings.lastSyncAt, DateTime(2026, 12, 13, 12));
       expect(restored.recordings.single.transcript, '今日は二次関数をやります');
 
+      // Old data may still contain removed AI settings keys; they are
+      // ignored and the rest must load normally.
       final old = Library.fromJson({
-        'settings': <String, dynamic>{},
+        'settings': <String, dynamic>{
+          'aiEnabled': true,
+          'aiApiKey': 'sk-old',
+          'aiModel': 'gpt-4o-mini',
+          'aiTranscribeModel': 'whisper-1',
+        },
         'recordings': [
           {'title': '旧録音', 'path': '/tmp/b.m4a'},
         ],
       });
-      expect(old.settings.aiTranscribeModel, 'whisper-1');
+      expect(old.settings.themeId, 'soda');
       expect(old.settings.biometricUnlockEnabled, isFalse);
       expect(old.settings.syncEnabled, isFalse);
       expect(old.settings.lastSyncAt, isNull);

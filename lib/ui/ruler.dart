@@ -45,6 +45,16 @@ class RulerGeometry {
     return (p - (a + ab * t)).distance;
   }
 
+  /// True when [p] is on the ruler body (the translucent rectangle).
+  /// Drawing must not start here — only from the snap zone along the
+  /// top edge — like a real ruler covering the paper.
+  bool containsPoint(Offset p) {
+    final rel = p - center;
+    final along = rel.dx * _axis.dx + rel.dy * _axis.dy;
+    final across = rel.dx * _normal.dx + rel.dy * _normal.dy;
+    return along.abs() <= length / 2 && across.abs() <= height / 2;
+  }
+
   /// Project [p] onto the drawing-edge line (clamped to the segment).
   Offset projectOntoEdge(Offset p) {
     final a = edgeStart, b = edgeEnd;

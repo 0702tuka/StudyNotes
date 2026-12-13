@@ -35,7 +35,7 @@ void main() {
         ),
         5.0,
       );
-      // Highlighter paints 4x wider, so the circle must too.
+      // Highlighter paints 4.6x wider, so the circle must too.
       expect(
         penCircleDiameter(
           pen: PenType.highlighter,
@@ -43,7 +43,7 @@ void main() {
           pressure: 0.5,
           scale: 1,
         ),
-        10.0,
+        11.5,
       );
       // Fountain pen width follows pressure (mouse reports pressure 1).
       final light = penCircleDiameter(
@@ -59,7 +59,7 @@ void main() {
         scale: 1,
       );
       expect(firm, greaterThan(light));
-      expect(firm, closeTo(4 * 1.35, 1e-9));
+      expect(firm, closeTo(4 * 1.77, 1e-9));
     });
 
     test('eraser circle is twice the screen-pixel radius', () {

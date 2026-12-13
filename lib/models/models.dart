@@ -50,14 +50,16 @@ enum PenType {
 
   double get opacity => switch (this) {
     PenType.pencil => 0.72,
-    PenType.highlighter => 0.38,
+    PenType.mechanical => 0.92,
+    PenType.highlighter => 0.34,
     _ => 1.0,
   };
 
   double get widthMultiplier => switch (this) {
-    PenType.highlighter => 4.0,
-    // Mechanical pencil: fine, even line (contrast with grainy pencil).
-    PenType.mechanical => 0.8,
+    PenType.highlighter => 4.6,
+    // Mechanical pencil: much finer than the grainy pencil.
+    PenType.mechanical => 0.55,
+    PenType.brush => 1.35,
     _ => 1.0,
   };
 
@@ -117,6 +119,8 @@ class Stroke {
     required this.width,
     required this.points,
     this.shape = false,
+    this.recordingId,
+    this.recordingOffsetMs,
   }) : id = id ?? newId();
 
   final String id;
@@ -129,6 +133,11 @@ class Stroke {
   /// straight segments so corners stay sharp instead of being rounded
   /// by the freehand curve interpolation.
   final bool shape;
+
+  /// Recording sync: id of the recording that was running when this
+  /// stroke was drawn, and elapsed ms at stroke start.
+  final String? recordingId;
+  final int? recordingOffsetMs;
 
   ({double left, double top, double right, double bottom}) get bounds {
     var l = double.infinity, t = double.infinity;
@@ -170,6 +179,8 @@ class Stroke {
     width: width,
     points: pts,
     shape: shape,
+    recordingId: recordingId,
+    recordingOffsetMs: recordingOffsetMs,
   );
 
   Map<String, dynamic> toJson() => {
@@ -178,6 +189,8 @@ class Stroke {
     'color': colorValue,
     'width': width,
     if (shape) 'shape': true,
+    if (recordingId != null) 'recId': recordingId,
+    if (recordingOffsetMs != null) 'recMs': recordingOffsetMs,
     'points': points.map((p) => p.toJson()).toList(),
   };
 
@@ -187,6 +200,8 @@ class Stroke {
     colorValue: (j['color'] as num).toInt(),
     width: (j['width'] as num).toDouble(),
     shape: j['shape'] as bool? ?? false,
+    recordingId: j['recId'] as String?,
+    recordingOffsetMs: (j['recMs'] as num?)?.toInt(),
     points: (j['points'] as List)
         .map((e) => InkPoint.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
@@ -204,6 +219,11 @@ class TextItem {
     this.bold = false,
     this.erasable = true,
     this.fontFamily,
+    this.italic = false,
+    this.underline = false,
+    this.align = 'left',
+    this.bullet = 'none',
+    this.math = false,
   }) : id = id ?? newId();
   final String id;
   double x, y;
@@ -219,6 +239,17 @@ class TextItem {
   /// Font key from the editor's font list (null = standard). Stored as a
   /// key, not a platform font name, so data stays portable.
   String? fontFamily;
+  bool italic;
+  bool underline;
+
+  /// left | center | right
+  String align;
+
+  /// none | dot | number | check
+  String bullet;
+
+  /// Render as a simple TeX-like math expression.
+  bool math;
 
   TextItem copy() => TextItem(
     id: id,
@@ -230,6 +261,11 @@ class TextItem {
     bold: bold,
     erasable: erasable,
     fontFamily: fontFamily,
+    italic: italic,
+    underline: underline,
+    align: align,
+    bullet: bullet,
+    math: math,
   );
 
   Map<String, dynamic> toJson() => {
@@ -242,6 +278,11 @@ class TextItem {
     'bold': bold,
     'erasable': erasable,
     if (fontFamily != null) 'font': fontFamily,
+    if (italic) 'italic': true,
+    if (underline) 'underline': true,
+    if (align != 'left') 'align': align,
+    if (bullet != 'none') 'bullet': bullet,
+    if (math) 'math': true,
   };
   factory TextItem.fromJson(Map<String, dynamic> j) => TextItem(
     id: j['id'] as String?,
@@ -253,6 +294,11 @@ class TextItem {
     bold: j['bold'] as bool? ?? false,
     erasable: j['erasable'] as bool? ?? true,
     fontFamily: j['font'] as String?,
+    italic: j['italic'] as bool? ?? false,
+    underline: j['underline'] as bool? ?? false,
+    align: j['align'] as String? ?? 'left',
+    bullet: j['bullet'] as String? ?? 'none',
+    math: j['math'] as bool? ?? false,
   );
 }
 
@@ -266,10 +312,17 @@ class ImageItem {
     required this.height,
     this.rotation = 0,
     this.opacity = 1,
+    this.cropLeft = 0,
+    this.cropTop = 0,
+    this.cropRight = 0,
+    this.cropBottom = 0,
   }) : id = id ?? newId();
   final String id;
   final String path;
   double x, y, width, height, rotation, opacity;
+
+  /// Crop fractions (0..0.9) trimmed from each edge of the source image.
+  double cropLeft, cropTop, cropRight, cropBottom;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -280,6 +333,10 @@ class ImageItem {
     'h': height,
     'rot': rotation,
     'op': opacity,
+    if (cropLeft != 0) 'cL': cropLeft,
+    if (cropTop != 0) 'cT': cropTop,
+    if (cropRight != 0) 'cR': cropRight,
+    if (cropBottom != 0) 'cB': cropBottom,
   };
   factory ImageItem.fromJson(Map<String, dynamic> j) => ImageItem(
     id: j['id'] as String?,
@@ -290,6 +347,102 @@ class ImageItem {
     height: (j['h'] as num).toDouble(),
     rotation: (j['rot'] as num?)?.toDouble() ?? 0,
     opacity: (j['op'] as num?)?.toDouble() ?? 1,
+    cropLeft: (j['cL'] as num?)?.toDouble() ?? 0,
+    cropTop: (j['cT'] as num?)?.toDouble() ?? 0,
+    cropRight: (j['cR'] as num?)?.toDouble() ?? 0,
+    cropBottom: (j['cB'] as num?)?.toDouble() ?? 0,
+  );
+}
+
+/// A marker mask rectangle for memorization: in red-sheet (暗記) mode the
+/// area is covered until tapped. Works over PDF/images too.
+class MaskRect {
+  MaskRect({
+    String? id,
+    required this.x,
+    required this.y,
+    required this.width,
+    required this.height,
+    this.colorValue = 0xFFF2C94C,
+  }) : id = id ?? newId();
+  final String id;
+  double x, y, width, height;
+  int colorValue;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'x': x,
+    'y': y,
+    'w': width,
+    'h': height,
+    'color': colorValue,
+  };
+  factory MaskRect.fromJson(Map<String, dynamic> j) => MaskRect(
+    id: j['id'] as String?,
+    x: (j['x'] as num?)?.toDouble() ?? 0,
+    y: (j['y'] as num?)?.toDouble() ?? 0,
+    width: (j['w'] as num?)?.toDouble() ?? 100,
+    height: (j['h'] as num?)?.toDouble() ?? 40,
+    colorValue: (j['color'] as num?)?.toInt() ?? 0xFFF2C94C,
+  );
+}
+
+/// User-registered paper template from an image or a PDF (first page).
+class CustomTemplate {
+  CustomTemplate({
+    String? id,
+    required this.name,
+    required this.path,
+    this.isPdf = false,
+  }) : id = id ?? newId();
+  final String id;
+  String name;
+  final String path;
+  final bool isPdf;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'path': path,
+    'isPdf': isPdf,
+  };
+  factory CustomTemplate.fromJson(Map<String, dynamic> j) => CustomTemplate(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'テンプレート',
+    path: j['path'] as String? ?? '',
+    isPdf: j['isPdf'] as bool? ?? false,
+  );
+}
+
+/// Saved pen preset (kind + color + width + opacity) for one-tap switch.
+class PenPreset {
+  PenPreset({
+    String? id,
+    required this.name,
+    required this.pen,
+    required this.colorValue,
+    required this.width,
+    this.opacity = 1,
+  }) : id = id ?? newId();
+  final String id;
+  String name;
+  PenType pen;
+  int colorValue;
+  double width;
+  double opacity;
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'pen': pen.name,
+    'color': colorValue,
+    'width': width,
+    'opacity': opacity,
+  };
+  factory PenPreset.fromJson(Map<String, dynamic> j) => PenPreset(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'ペン',
+    pen: PenType.fromName(j['pen'] as String?),
+    colorValue: (j['color'] as num?)?.toInt() ?? 0xFF1A1A2E,
+    width: (j['width'] as num?)?.toDouble() ?? 2.5,
+    opacity: (j['opacity'] as num?)?.toDouble() ?? 1,
   );
 }
 
@@ -330,12 +483,16 @@ class NotePage {
     List<Stroke>? strokes,
     List<TextItem>? texts,
     List<ImageItem>? images,
+    List<MaskRect>? masks,
     this.bookmarked = false,
     this.pdfText = '',
+    this.templateImagePath,
+    this.templatePdfPath,
   }) : id = id ?? newId(),
        strokes = strokes ?? [],
        texts = texts ?? [],
-       images = images ?? [];
+       images = images ?? [],
+       masks = masks ?? [];
 
   final String id;
 
@@ -357,7 +514,13 @@ class NotePage {
   final List<Stroke> strokes;
   final List<TextItem> texts;
   final List<ImageItem> images;
+  final List<MaskRect> masks;
   bool bookmarked;
+
+  /// Custom template background (image file, or PDF whose first page is
+  /// rendered as the background). Null for plain ruled paper.
+  String? templateImagePath;
+  String? templatePdfPath;
 
   /// Extracted PDF body text for this page (empty for plain paper pages).
   String pdfText;
@@ -392,6 +555,9 @@ class NotePage {
     'strokes': strokes.map((s) => s.toJson()).toList(),
     'texts': texts.map((t) => t.toJson()).toList(),
     'images': images.map((i) => i.toJson()).toList(),
+    if (masks.isNotEmpty) 'masks': masks.map((m) => m.toJson()).toList(),
+    if (templateImagePath != null) 'tplImg': templateImagePath,
+    if (templatePdfPath != null) 'tplPdf': templatePdfPath,
     'bookmarked': bookmarked,
     if (pdfText.isNotEmpty) 'pdfText': pdfText,
   };
@@ -423,6 +589,11 @@ class NotePage {
         images: ((j['images'] as List?) ?? [])
             .map((e) => ImageItem.fromJson(Map<String, dynamic>.from(e as Map)))
             .toList(),
+        masks: ((j['masks'] as List?) ?? [])
+            .map((e) => MaskRect.fromJson(Map<String, dynamic>.from(e as Map)))
+            .toList(),
+        templateImagePath: j['tplImg'] as String?,
+        templatePdfPath: j['tplPdf'] as String?,
         bookmarked: j['bookmarked'] as bool? ?? false,
         pdfText: j['pdfText'] as String? ?? '',
       );
@@ -681,12 +852,7 @@ class AppSettings {
     this.fingerDraws = false,
     this.palmRejection = true,
     this.defaultPaper = PaperTemplate.lined,
-    this.aiEnabled = false,
-    this.aiProvider = '未設定',
     this.themeId = 'soda',
-    this.aiApiKey = '',
-    this.aiModel = 'gpt-4o-mini',
-    this.aiBaseUrl = 'https://api.openai.com/v1',
     this.weeklyGoalMinutes = 300,
     this.bgImagePath,
     this.customTextColor,
@@ -696,7 +862,6 @@ class AppSettings {
     this.lockPinHash = '',
     this.shapeSnapEnabled = true,
     this.pencilKitEnabled = false,
-    this.aiTranscribeModel = 'whisper-1',
     this.biometricUnlockEnabled = false,
     this.syncEnabled = false,
     this.syncUrl = '',
@@ -707,19 +872,17 @@ class AppSettings {
     this.alarmHour = 7,
     this.alarmMinute = 0,
     this.alarmSoundId = 'chime',
-  }) : keptPenColors = keptPenColors ?? [...defaultKeptPenColors];
+    List<PenPreset>? penPresets,
+    this.redSheetColor = 0xFFE05252,
+  }) : keptPenColors = keptPenColors ?? [...defaultKeptPenColors],
+       penPresets = penPresets ?? [];
   bool darkMode;
 
   /// false = finger scrolls/zooms, stylus draws (recommended with a pen).
   bool fingerDraws;
   bool palmRejection;
   PaperTemplate defaultPaper;
-  bool aiEnabled;
-  String aiProvider;
   String themeId;
-  String aiApiKey;
-  String aiModel;
-  String aiBaseUrl;
   int weeklyGoalMinutes;
   String? bgImagePath;
   int? customTextColor;
@@ -735,9 +898,6 @@ class AppSettings {
 
   /// Prefer PencilKit rendering on iPad (off by default).
   bool pencilKitEnabled;
-
-  /// Model for /audio/transcriptions (OpenAI-compatible).
-  String aiTranscribeModel;
 
   /// Allow biometric unlock in addition to the PIN (off by default;
   /// only meaningful while the app lock is on).
@@ -761,17 +921,19 @@ class AppSettings {
   /// Id of the chosen alarm sound (see alarm_service.dart).
   String alarmSoundId;
 
+  /// Saved pen presets shown in the editor toolbar.
+  List<PenPreset> penPresets;
+
+  /// Color hidden by the red sheet (暗記シート). Default red; strokes/text
+  /// whose hue is close to this color are hidden.
+  int redSheetColor;
+
   Map<String, dynamic> toJson() => {
     'darkMode': darkMode,
     'fingerDraws': fingerDraws,
     'palmRejection': palmRejection,
     'defaultPaper': defaultPaper.name,
-    'aiEnabled': aiEnabled,
-    'aiProvider': aiProvider,
     'themeId': themeId,
-    'aiApiKey': aiApiKey,
-    'aiModel': aiModel,
-    'aiBaseUrl': aiBaseUrl,
     'weeklyGoalMinutes': weeklyGoalMinutes,
     'bgImagePath': bgImagePath,
     'customTextColor': customTextColor,
@@ -781,7 +943,6 @@ class AppSettings {
     'lockPinHash': lockPinHash,
     'shapeSnapEnabled': shapeSnapEnabled,
     'pencilKitEnabled': pencilKitEnabled,
-    'aiTranscribeModel': aiTranscribeModel,
     'biometricUnlockEnabled': biometricUnlockEnabled,
     'syncEnabled': syncEnabled,
     'syncUrl': syncUrl,
@@ -792,18 +953,15 @@ class AppSettings {
     'alarmHour': alarmHour,
     'alarmMinute': alarmMinute,
     'alarmSoundId': alarmSoundId,
+    'penPresets': penPresets.map((p) => p.toJson()).toList(),
+    'redSheetColor': redSheetColor,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
     fingerDraws: j['fingerDraws'] as bool? ?? false,
     palmRejection: j['palmRejection'] as bool? ?? true,
     defaultPaper: PaperTemplate.fromName(j['defaultPaper'] as String?),
-    aiEnabled: j['aiEnabled'] as bool? ?? false,
-    aiProvider: j['aiProvider'] as String? ?? '未設定',
     themeId: j['themeId'] as String? ?? 'soda',
-    aiApiKey: j['aiApiKey'] as String? ?? '',
-    aiModel: j['aiModel'] as String? ?? 'gpt-4o-mini',
-    aiBaseUrl: j['aiBaseUrl'] as String? ?? 'https://api.openai.com/v1',
     weeklyGoalMinutes: (j['weeklyGoalMinutes'] as num?)?.toInt() ?? 300,
     bgImagePath: j['bgImagePath'] as String?,
     customTextColor: (j['customTextColor'] as num?)?.toInt(),
@@ -813,7 +971,6 @@ class AppSettings {
     lockPinHash: j['lockPinHash'] as String? ?? '',
     shapeSnapEnabled: j['shapeSnapEnabled'] as bool? ?? true,
     pencilKitEnabled: j['pencilKitEnabled'] as bool? ?? false,
-    aiTranscribeModel: j['aiTranscribeModel'] as String? ?? 'whisper-1',
     biometricUnlockEnabled: j['biometricUnlockEnabled'] as bool? ?? false,
     syncEnabled: j['syncEnabled'] as bool? ?? false,
     syncUrl: j['syncUrl'] as String? ?? '',
@@ -826,6 +983,10 @@ class AppSettings {
     alarmHour: (j['alarmHour'] as num?)?.toInt() ?? 7,
     alarmMinute: (j['alarmMinute'] as num?)?.toInt() ?? 0,
     alarmSoundId: j['alarmSoundId'] as String? ?? 'chime',
+    penPresets: ((j['penPresets'] as List?) ?? [])
+        .map((e) => PenPreset.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    redSheetColor: (j['redSheetColor'] as num?)?.toInt() ?? 0xFFE05252,
   );
 }
 
@@ -846,10 +1007,10 @@ class Recording {
   final DateTime createdAt;
   int seconds;
 
-  /// Speech-to-text result, filled in on demand (empty until transcribed).
+  /// Legacy field kept only so old saved data still loads; no UI.
   String transcript;
 
-  /// AI-formatted meeting minutes (議事録), empty until generated.
+  /// Legacy field kept only so old saved data still loads; no UI.
   String minutes;
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -1024,6 +1185,105 @@ List<DateTime> weeklyEventDates({
   return result;
 }
 
+/// One alarm in the alarm tab (multiple alarms supported). The legacy
+/// single alarm in AppSettings still works alongside these.
+class AlarmItem {
+  AlarmItem({
+    String? id,
+    this.label = 'アラーム',
+    this.hour = 7,
+    this.minute = 0,
+    this.enabled = true,
+    this.soundId = 'chime',
+    List<int>? weekdays,
+  }) : id = id ?? newId(),
+       weekdays = weekdays ?? [1, 2, 3, 4, 5, 6, 7];
+  final String id;
+  String label;
+  int hour;
+  int minute;
+  bool enabled;
+  String soundId;
+
+  /// Days it rings (DateTime.monday..sunday). All 7 = every day.
+  List<int> weekdays;
+
+  String get timeLabel =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  String get weekdaysLabel {
+    if (weekdays.length >= 7) return '毎日';
+    const names = ['月', '火', '水', '木', '金', '土', '日'];
+    final sorted = [...weekdays]..sort();
+    if (sorted.join() == '12345') return '平日';
+    if (sorted.join() == '67') return '週末';
+    return sorted.map((d) => names[d - 1]).join('・');
+  }
+
+  /// Next time this alarm fires after [now], or null when disabled.
+  DateTime? nextFire(DateTime now) {
+    if (!enabled || weekdays.isEmpty) return null;
+    for (var i = 0; i < 8; i++) {
+      final day = DateTime(now.year, now.month, now.day + i);
+      if (!weekdays.contains(day.weekday)) continue;
+      final t = DateTime(day.year, day.month, day.day, hour, minute);
+      if (t.isAfter(now)) return t;
+    }
+    return null;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'label': label,
+    'hour': hour,
+    'minute': minute,
+    'enabled': enabled,
+    'soundId': soundId,
+    'weekdays': weekdays,
+  };
+  factory AlarmItem.fromJson(Map<String, dynamic> j) => AlarmItem(
+    id: j['id'] as String?,
+    label: j['label'] as String? ?? 'アラーム',
+    hour: (j['hour'] as num?)?.toInt() ?? 7,
+    minute: (j['minute'] as num?)?.toInt() ?? 0,
+    enabled: j['enabled'] as bool? ?? true,
+    soundId: j['soundId'] as String? ?? 'chime',
+    weekdays: ((j['weekdays'] as List?) ?? [1, 2, 3, 4, 5, 6, 7])
+        .map((e) => (e as num).toInt())
+        .where((d) => d >= 1 && d <= 7)
+        .toList(),
+  );
+}
+
+/// A small colored tag stuck on a calendar day (free text).
+class DayLabel {
+  DayLabel({
+    String? id,
+    required this.date,
+    required this.text,
+    this.colorValue = 0xFFF28BA8,
+  }) : id = id ?? newId();
+  final String id;
+
+  /// The day the label is stuck on (time part ignored).
+  DateTime date;
+  String text;
+  int colorValue;
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'date': date.toIso8601String(),
+    'text': text,
+    'colorValue': colorValue,
+  };
+  factory DayLabel.fromJson(Map<String, dynamic> j) => DayLabel(
+    id: j['id'] as String?,
+    date: DateTime.tryParse(j['date'] as String? ?? '') ?? DateTime.now(),
+    text: j['text'] as String? ?? '',
+    colorValue: (j['colorValue'] as num?)?.toInt() ?? 0xFFF28BA8,
+  );
+}
+
 /// Empty unit folder for flashcards (subject > unit hierarchy).
 class CardUnit {
   CardUnit({String? id, required this.subject, required this.name})
@@ -1051,6 +1311,9 @@ class Library {
     List<Recording>? recordings,
     List<CardUnit>? cardUnits,
     List<String>? cardSubjects,
+    List<CustomTemplate>? templates,
+    List<AlarmItem>? alarms,
+    List<DayLabel>? dayLabels,
     AppSettings? settings,
   }) : notes = notes ?? [],
        folders = folders ?? [],
@@ -1062,6 +1325,9 @@ class Library {
        recordings = recordings ?? [],
        cardUnits = cardUnits ?? [],
        cardSubjects = cardSubjects ?? [],
+       templates = templates ?? [],
+       alarms = alarms ?? [],
+       dayLabels = dayLabels ?? [],
        settings = settings ?? AppSettings();
 
   final List<Note> notes;
@@ -1074,6 +1340,9 @@ class Library {
   final List<Recording> recordings;
   final List<CardUnit> cardUnits;
   final List<String> cardSubjects;
+  final List<CustomTemplate> templates;
+  final List<AlarmItem> alarms;
+  final List<DayLabel> dayLabels;
   AppSettings settings;
 
   Map<String, dynamic> toJson() => {
@@ -1088,6 +1357,9 @@ class Library {
     'recordings': recordings.map((r) => r.toJson()).toList(),
     'cardUnits': cardUnits.map((u) => u.toJson()).toList(),
     'cardSubjects': cardSubjects,
+    'templates': templates.map((t) => t.toJson()).toList(),
+    'alarms': alarms.map((a) => a.toJson()).toList(),
+    'dayLabels': dayLabels.map((l) => l.toJson()).toList(),
     'settings': settings.toJson(),
   };
 
@@ -1121,6 +1393,17 @@ class Library {
         .toList(),
     cardSubjects: ((j['cardSubjects'] as List?) ?? [])
         .map((e) => e.toString())
+        .toList(),
+    templates: ((j['templates'] as List?) ?? [])
+        .map(
+          (e) => CustomTemplate.fromJson(Map<String, dynamic>.from(e as Map)),
+        )
+        .toList(),
+    alarms: ((j['alarms'] as List?) ?? [])
+        .map((e) => AlarmItem.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    dayLabels: ((j['dayLabels'] as List?) ?? [])
+        .map((e) => DayLabel.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
     settings: j['settings'] is Map
         ? AppSettings.fromJson(Map<String, dynamic>.from(j['settings'] as Map))

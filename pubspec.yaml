@@ -47,6 +47,9 @@ dependencies:
   local_auth: ^3.0.3
   image_picker: ^1.2.4
   image: ^4.13.1
+  desktop_drop: ^0.8.0
+  webview_flutter: ^4.14.1
+  url_launcher: ^6.3.3
 
 dev_dependencies:
   flutter_test:

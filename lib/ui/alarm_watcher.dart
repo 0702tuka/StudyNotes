@@ -7,8 +7,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/alarm_service.dart';
 import '../services/library_provider.dart';
 
-/// Watches the daily study alarm while the app is running (any screen).
-/// When the set time arrives it loops the chosen sound and shows a
+/// Watches the alarms while the app is running (any screen): the legacy
+/// single alarm in settings plus every enabled alarm from the alarm tab.
+/// When a set time arrives it loops that alarm's sound and shows a
 /// dialog with スヌーズ (5分) / 停止.
 class AlarmWatcher extends ConsumerStatefulWidget {
   const AlarmWatcher({
@@ -27,9 +28,11 @@ class AlarmWatcher extends ConsumerStatefulWidget {
 class _AlarmWatcherState extends ConsumerState<AlarmWatcher> {
   Timer? _timer;
 
-  /// 'yyyy-m-d H:M' of the alarm minute already fired, to avoid repeats.
-  String? _firedKey;
+  /// 'alarmId yyyy-m-d H:M' keys already fired, to avoid repeats.
+  final Set<String> _firedKeys = {};
   DateTime? _snoozeUntil;
+  String _snoozeSoundId = 'chime';
+  String _snoozeLabel = 'アラーム';
   bool _ringing = false;
 
   @override
@@ -46,27 +49,49 @@ class _AlarmWatcherState extends ConsumerState<AlarmWatcher> {
 
   void _check() {
     if (_ringing) return;
-    final settings = ref.read(libraryProvider)?.settings;
-    if (settings == null) return;
+    final lib = ref.read(libraryProvider);
+    if (lib == null) return;
     final now = DateTime.now();
     if (_snoozeUntil != null) {
       if (!now.isBefore(_snoozeUntil!)) {
         _snoozeUntil = null;
-        _ring(settings.alarmSoundId, snoozed: true);
+        _ring(_snoozeSoundId, _snoozeLabel, snoozed: true);
       }
       return;
     }
-    if (!settings.alarmEnabled) return;
-    if (now.hour == settings.alarmHour && now.minute == settings.alarmMinute) {
-      final key =
-          '${now.year}-${now.month}-${now.day} ${now.hour}:${now.minute}';
-      if (_firedKey == key) return;
-      _firedKey = key;
-      _ring(settings.alarmSoundId);
+    final minuteKey =
+        '${now.year}-${now.month}-${now.day} '
+        '${now.hour}:${now.minute}';
+    // Drop stale fired keys so the set stays small.
+    _firedKeys.removeWhere((k) => !k.endsWith(minuteKey));
+
+    final settings = lib.settings;
+    if (settings.alarmEnabled &&
+        now.hour == settings.alarmHour &&
+        now.minute == settings.alarmMinute) {
+      final key = 'legacy $minuteKey';
+      if (_firedKeys.add(key)) {
+        _ring(settings.alarmSoundId, 'アラーム');
+        return;
+      }
+    }
+    for (final alarm in lib.alarms) {
+      if (!alarm.enabled) continue;
+      if (!alarm.weekdays.contains(now.weekday)) continue;
+      if (now.hour != alarm.hour || now.minute != alarm.minute) continue;
+      final key = '${alarm.id} $minuteKey';
+      if (_firedKeys.add(key)) {
+        _ring(alarm.soundId, alarm.label);
+        return;
+      }
     }
   }
 
-  Future<void> _ring(String soundId, {bool snoozed = false}) async {
+  Future<void> _ring(
+    String soundId,
+    String label, {
+    bool snoozed = false,
+  }) async {
     final nav = widget.navigatorKey.currentState;
     if (nav == null) return;
     _ringing = true;
@@ -78,7 +103,7 @@ class _AlarmWatcherState extends ConsumerState<AlarmWatcher> {
       barrierDismissible: false,
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.alarm, size: 44),
-        title: Text(snoozed ? 'スヌーズ中です' : 'アラームの時間です'),
+        title: Text(snoozed ? 'スヌーズ中です' : label),
         content: const Text('勉強を始めましょう！'),
         actions: [
           TextButton(
@@ -95,6 +120,8 @@ class _AlarmWatcherState extends ConsumerState<AlarmWatcher> {
     await AlarmPlayer.instance.stop();
     _ringing = false;
     if (action == 'snooze') {
+      _snoozeSoundId = soundId;
+      _snoozeLabel = label;
       _snoozeUntil = DateTime.now().add(const Duration(minutes: 5));
     }
   }
