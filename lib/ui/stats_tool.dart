@@ -18,6 +18,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../services/math_calc.dart';
+import 'zoomable_canvas.dart';
 
 enum StatsChart { bar, pie, line, box, scatter, histogram }
 
@@ -612,7 +613,7 @@ class _StatsToolScreenState extends State<StatsToolScreen> {
             height: 320,
             child: data == null
                 ? Center(child: Text(_error ?? 'データを入力してください'))
-                : StatsCanvas(data: data),
+                : ZoomableCanvas(child: StatsCanvas(data: data)),
           ),
           if (_error != null)
             Text(

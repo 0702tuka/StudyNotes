@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:studynote/models/models.dart';
 import 'package:studynote/services/library_provider.dart';
 import 'package:studynote/services/storage.dart';
+import 'package:studynote/ui/calculator.dart';
 import 'package:studynote/ui/editor_screen.dart';
 import 'package:studynote/ui/home_screen.dart';
 
@@ -167,11 +168,16 @@ void main() {
   testWidgets('calculator result can be pasted onto the page', (tester) async {
     await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.calculate_outlined));
+    // Calculator opens as a floating window from the tools picker.
+    await tester.tap(find.byIcon(Icons.apps_outlined).first);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).last, '電卓');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('電卓').last);
     await tester.pumpAndSettle();
     expect(find.text('計算機'), findsOneWidget);
     Finder key(String label) => find.descendant(
-      of: find.byType(AlertDialog),
+      of: find.byType(CalculatorView),
       matching: find.text(label),
     );
     await tester.tap(key('1'));
@@ -180,6 +186,8 @@ void main() {
     await tester.tap(key('='));
     await tester.pump();
     expect(find.text('= 3'), findsOneWidget);
+    await tester.ensureVisible(find.text('ページに貼る'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('ページに貼る'));
     await tester.pumpAndSettle();
     expect(note.pages.single.texts.single.text, '1+2 = 3');

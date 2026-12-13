@@ -28,6 +28,7 @@ import 'math_calc_screen.dart';
 import 'periodic_screen.dart';
 import 'stats_tool.dart';
 import 'tts_screen.dart';
+import 'zoomable_canvas.dart';
 
 typedef SubjectInsertCallback = void Function(
   String kind,
@@ -1639,9 +1640,15 @@ Widget _resultCard(String text) => Card(
   ),
 );
 
+/// Drawing canvas card with pinch / pan / button zoom, so diagrams
+/// stay readable in a small floating window too.
 Widget _canvasCard(Widget child, {double height = 280}) => Card(
   clipBehavior: Clip.antiAlias,
-  child: SizedBox(height: height, width: double.infinity, child: child),
+  child: SizedBox(
+    height: height,
+    width: double.infinity,
+    child: ZoomableCanvas(child: child),
+  ),
 );
 
 class _NumField extends StatelessWidget {
@@ -2580,9 +2587,7 @@ class VerticalTextView extends StatelessWidget {
             continue;
           }
           for (var i = 0; i < line.length; i += maxChars) {
-            columns.add(
-              line.substring(i, math.min(i + maxChars, line.length)),
-            );
+            columns.add(line.substring(i, math.min(i + maxChars, line.length)));
           }
         }
         return SingleChildScrollView(
@@ -5305,32 +5310,37 @@ class _PrefectureMapScreenState extends State<PrefectureMapScreen> {
             final height = width * TileMapPainter.rows / TileMapPainter.cols;
             return Card(
               clipBehavior: Clip.antiAlias,
-              child: GestureDetector(
-                onTapDown: (details) {
-                  final cell = TileMapPainter.cellAt(
-                    details.localPosition,
-                    Size(width, height),
-                  );
-                  if (cell == null) return;
-                  final pref = prefectures
-                      .where((p) => p.col == cell.$1 && p.row == cell.$2)
-                      .firstOrNull;
-                  if (pref == null) return;
-                  setState(() {
-                    _lastTapped = '${pref.name}（${pref.region}地方）';
-                    if (_erase) {
-                      _colors.remove(pref.name);
-                    } else {
-                      _colors[pref.name] = _selectedColor;
-                    }
-                  });
-                },
-                child: CustomPaint(
-                  painter: TileMapPainter(
-                    _colors,
-                    textColor: Theme.of(context).colorScheme.onSurface,
+              child: SizedBox(
+                height: height,
+                child: ZoomableCanvas(
+                  child: GestureDetector(
+                    onTapDown: (details) {
+                      final cell = TileMapPainter.cellAt(
+                        details.localPosition,
+                        Size(width, height),
+                      );
+                      if (cell == null) return;
+                      final pref = prefectures
+                          .where((p) => p.col == cell.$1 && p.row == cell.$2)
+                          .firstOrNull;
+                      if (pref == null) return;
+                      setState(() {
+                        _lastTapped = '${pref.name}（${pref.region}地方）';
+                        if (_erase) {
+                          _colors.remove(pref.name);
+                        } else {
+                          _colors[pref.name] = _selectedColor;
+                        }
+                      });
+                    },
+                    child: CustomPaint(
+                      painter: TileMapPainter(
+                        _colors,
+                        textColor: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      size: Size(width, height),
+                    ),
                   ),
-                  size: Size(width, height),
                 ),
               ),
             );
@@ -5425,21 +5435,26 @@ class _MusicStaffScreenState extends State<MusicStaffScreen> {
             const height = 260.0;
             return Card(
               clipBehavior: Clip.antiAlias,
-              child: GestureDetector(
-                onTapDown: (details) {
-                  final step = StaffPainter.stepForY(
-                    details.localPosition.dy,
-                    height,
-                  ).clamp(-4, 14);
-                  setState(() => _notes.add(step));
-                  _playStep(step);
-                },
-                child: CustomPaint(
-                  painter: StaffPainter(
-                    _notes,
-                    textColor: Theme.of(context).colorScheme.onSurface,
+              child: SizedBox(
+                height: height,
+                child: ZoomableCanvas(
+                  child: GestureDetector(
+                    onTapDown: (details) {
+                      final step = StaffPainter.stepForY(
+                        details.localPosition.dy,
+                        height,
+                      ).clamp(-4, 14);
+                      setState(() => _notes.add(step));
+                      _playStep(step);
+                    },
+                    child: CustomPaint(
+                      painter: StaffPainter(
+                        _notes,
+                        textColor: Theme.of(context).colorScheme.onSurface,
+                      ),
+                      size: Size(constraints.maxWidth, height),
+                    ),
                   ),
-                  size: Size(constraints.maxWidth, height),
                 ),
               ),
             );

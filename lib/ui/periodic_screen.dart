@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../data/elements.dart';
 import '../models/models.dart';
 import '../services/library_provider.dart';
+import 'zoomable_canvas.dart';
 
 Color categoryColor(ElementCategory c) => switch (c) {
   ElementCategory.alkaliMetal => const Color(0xFFF6B8B8),
@@ -266,8 +267,9 @@ class _PeriodicScreenState extends ConsumerState<PeriodicScreen> {
     final byPos = <(int, int), ChemicalElement>{
       for (final e in allElements) (e.gridRow, e.gridColumn): e,
     };
-    return InteractiveViewer(
+    return ZoomableCanvas(
       constrained: false,
+      panAlways: true,
       minScale: 0.4,
       maxScale: 2.5,
       child: Padding(

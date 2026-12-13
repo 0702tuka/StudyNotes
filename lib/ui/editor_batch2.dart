@@ -405,60 +405,40 @@ extension _EditorBatch2 on _EditorScreenState {
                   onTap: () => Navigator.pop(ctx, k),
                 ),
               const Divider(),
-              const ListTile(title: Text('専門ツール（開いて結果を挿入）')),
-              for (final (kind, label, icon) in specialistToolMenu)
-                ListTile(
-                  leading: Icon(icon),
-                  title: Text(label),
-                  onTap: () => Navigator.pop(ctx, 'tool:$kind'),
-                ),
+              ListTile(
+                leading: const Icon(Icons.apps_outlined),
+                title: const Text('ツールを開く（グラフ・周期表など）'),
+                subtitle: const Text('ノート上にウィンドウで開き、結果を挿入できます'),
+                onTap: () => Navigator.pop(ctx, 'tools'),
+              ),
             ],
           ),
         ),
       ),
     );
     if (kind == null) return;
-    if (kind.startsWith('tool:')) {
-      await _openSpecialistTool(kind.substring(5));
+    if (kind == 'tools') {
+      await _toolPickerSheet();
     } else {
       await _addDynamicObject(kind);
     }
   }
 
-  /// Specialist-tool picker (graph / stats / periodic / sheet / …):
-  /// opens the tool and inserts its result as a DynamicObject.
-  Future<void> _subjectToolMenu() async {
-    final kind = await showModalBottomSheet<String>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const ListTile(
-                title: Text(
-                  '専門ツールを開いてノートに挿入',
-                  style: TextStyle(fontWeight: FontWeight.w800),
-                ),
-              ),
-              for (final (toolKind, label, icon) in specialistToolMenu)
-                ListTile(
-                  leading: Icon(icon),
-                  title: Text(label),
-                  onTap: () => Navigator.pop(ctx, toolKind),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (kind != null) await _openSpecialistTool(kind);
-  }
-
-  Future<void> _openSpecialistTool(
-    String kind, {
-    DynamicObject? existing,
-  }) async {
+  /// Specialist tool as a floating window on the note. Inserting the
+  /// result adds/updates the DynamicObject and closes the window;
+  /// the note stays writable around the window meanwhile.
+  void _openSpecialistTool(String kind, {DynamicObject? existing}) {
+    final label = specialistToolMenu
+        .where((e) => e.$1 == kind)
+        .map((e) => e.$2)
+        .firstOrNull;
+    final icon = specialistToolMenu
+        .where((e) => e.$1 == kind)
+        .map((e) => e.$3)
+        .firstOrNull;
+    final windowId = existing == null
+        ? 'tool-$kind'
+        : 'tool-$kind-${existing.id}';
     final screen = buildSpecialistTool(
       kind,
       initialData: existing?.data,
@@ -486,12 +466,16 @@ extension _EditorBatch2 on _EditorScreenState {
         }
         setState(() => _objectMode = true);
         _changed();
-        final navigator = Navigator.of(context);
-        if (navigator.canPop()) navigator.pop();
+        _toolWindows.close(windowId);
       },
     );
     if (screen == null) return;
-    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
+    _toolWindows.open(
+      id: windowId,
+      title: label ?? DynamicObject.kindLabel(kind),
+      icon: icon ?? Icons.apps_outlined,
+      builder: (_) => screen,
+    );
   }
 
   Future<void> _addDynamicObject(String kind) async {
@@ -536,7 +520,7 @@ extension _EditorBatch2 on _EditorScreenState {
 
   Future<void> _editDynamicObject(DynamicObject o) async {
     if (specialistObjectKinds.contains(o.kind)) {
-      await _openSpecialistTool(o.kind, existing: o);
+      _openSpecialistTool(o.kind, existing: o);
       return;
     }
     final titleC = TextEditingController(text: o.title);
@@ -1208,11 +1192,11 @@ extension _EditorBatch2 on _EditorScreenState {
       case 'mathEditor':
         await _insertMath();
       case 'calculator':
-        await _openCalculator();
+        _openCalculatorWindow();
       case 'card':
         await _createCard();
       case 'chatgpt':
-        await openChatGpt(context, prompt: _chatGptPrompt());
+        _openChatGptWindow();
       case 'measure':
         _construction('distance');
       case 'problem':
@@ -1899,7 +1883,7 @@ extension _EditorBatch2 on _EditorScreenState {
       ('テキスト', Icons.text_fields, () => setState(() => _tool = Tool.text)),
       ('移動', Icons.pan_tool_outlined, () => setState(() => _tool = Tool.pan)),
       ('定規', Icons.straighten, () => _menuAction('ruler')),
-      ('計算機', Icons.calculate_outlined, () => _openCalculator()),
+      ('計算機', Icons.calculate_outlined, _openCalculatorWindow),
     ];
     await showDialog<void>(
       context: context,
@@ -2064,11 +2048,7 @@ extension _EditorBatch2 on _EditorScreenState {
         () => setState(() => _tool = Tool.mask),
       ),
       'ruler' => (Icons.straighten, '定規', () => _menuAction('ruler')),
-      'calculator' => (
-        Icons.calculate_outlined,
-        '計算機',
-        () => _openCalculator(),
-      ),
+      'calculator' => (Icons.calculate_outlined, '計算機', _openCalculatorWindow),
       'card' => (Icons.style_outlined, '暗記カード', () => _createCard()),
       'image' => (Icons.image_outlined, '画像', () => _insertImage()),
       _ => (Icons.edit, 'ペン', () => setState(() => _tool = Tool.pen)),

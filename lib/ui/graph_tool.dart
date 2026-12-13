@@ -10,6 +10,7 @@ library;
 
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../services/math_calc.dart';
@@ -1032,6 +1033,28 @@ class _GraphToolScreenState extends State<GraphToolScreen> {
             onPressed: () => setState(() => _showGrid = !_showGrid),
           ),
           IconButton(
+            icon: const Icon(Icons.zoom_out),
+            tooltip: '縮小',
+            onPressed: () => setState(
+              () => _viewport = GraphViewport(
+                centerX: _viewport.centerX,
+                centerY: _viewport.centerY,
+                scale: (_viewport.scale / 1.4).clamp(2.0, 2000.0),
+              ),
+            ),
+          ),
+          IconButton(
+            icon: const Icon(Icons.zoom_in),
+            tooltip: '拡大',
+            onPressed: () => setState(
+              () => _viewport = GraphViewport(
+                centerX: _viewport.centerX,
+                centerY: _viewport.centerY,
+                scale: (_viewport.scale * 1.4).clamp(2.0, 2000.0),
+              ),
+            ),
+          ),
+          IconButton(
             icon: const Icon(Icons.center_focus_strong),
             tooltip: '原点に戻る',
             onPressed: () => setState(() => _viewport = const GraphViewport()),
@@ -1058,53 +1081,77 @@ class _GraphToolScreenState extends State<GraphToolScreen> {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 final size = constraints.biggest;
-                return GestureDetector(
-                  onTapDown: (details) {
-                    final (x, y) = _toMath(details.localPosition, size);
-                    setState(() {
-                      _marker = (x, y);
-                      final values = <String>[];
-                      for (final f in _functions.where(
-                        (e) => e.visible && e.kind == GraphKind.function,
-                      )) {
-                        final fy = _safeEval(f.expr, x, _params);
-                        if (fy != null) {
-                          values.add('${f.label} → y = ${formatNumber(fy)}');
-                        }
-                      }
-                      _readout =
-                          '(${formatNumber(x)}, ${formatNumber(y)}) ${values.join(' / ')}';
-                    });
-                  },
-                  onScaleStart: (details) {
-                    _gestureStartViewport = _viewport;
-                    _gestureStartFocal = details.localFocalPoint;
-                  },
-                  onScaleUpdate: (details) {
-                    final start = _gestureStartViewport;
-                    final startFocal = _gestureStartFocal;
-                    if (start == null || startFocal == null) return;
-                    final newScale = (start.scale * details.scale).clamp(
+                return Listener(
+                  onPointerSignal: (event) {
+                    if (event is! PointerScrollEvent) return;
+                    final factor = event.scrollDelta.dy < 0 ? 1.15 : 1 / 1.15;
+                    final (mx, my) = _toMath(event.localPosition, size);
+                    final newScale = (_viewport.scale * factor).clamp(
                       2.0,
                       2000.0,
                     );
-                    final dx = details.localFocalPoint.dx - startFocal.dx;
-                    final dy = details.localFocalPoint.dy - startFocal.dy;
                     setState(() {
                       _viewport = GraphViewport(
-                        centerX: start.centerX - dx / newScale,
-                        centerY: start.centerY + dy / newScale,
+                        centerX:
+                            mx -
+                            (event.localPosition.dx - size.width / 2) /
+                                newScale,
+                        centerY:
+                            my +
+                            (event.localPosition.dy - size.height / 2) /
+                                newScale,
                         scale: newScale,
                       );
                     });
                   },
-                  child: GraphCanvas(
-                    functions: _functions,
-                    params: _params,
-                    viewport: _viewport,
-                    showGrid: _showGrid,
-                    tangentX: _showTangent ? _marker?.$1 : null,
-                    marker: _marker,
+                  child: GestureDetector(
+                    onTapDown: (details) {
+                      final (x, y) = _toMath(details.localPosition, size);
+                      setState(() {
+                        _marker = (x, y);
+                        final values = <String>[];
+                        for (final f in _functions.where(
+                          (e) => e.visible && e.kind == GraphKind.function,
+                        )) {
+                          final fy = _safeEval(f.expr, x, _params);
+                          if (fy != null) {
+                            values.add('${f.label} → y = ${formatNumber(fy)}');
+                          }
+                        }
+                        _readout =
+                            '(${formatNumber(x)}, ${formatNumber(y)}) ${values.join(' / ')}';
+                      });
+                    },
+                    onScaleStart: (details) {
+                      _gestureStartViewport = _viewport;
+                      _gestureStartFocal = details.localFocalPoint;
+                    },
+                    onScaleUpdate: (details) {
+                      final start = _gestureStartViewport;
+                      final startFocal = _gestureStartFocal;
+                      if (start == null || startFocal == null) return;
+                      final newScale = (start.scale * details.scale).clamp(
+                        2.0,
+                        2000.0,
+                      );
+                      final dx = details.localFocalPoint.dx - startFocal.dx;
+                      final dy = details.localFocalPoint.dy - startFocal.dy;
+                      setState(() {
+                        _viewport = GraphViewport(
+                          centerX: start.centerX - dx / newScale,
+                          centerY: start.centerY + dy / newScale,
+                          scale: newScale,
+                        );
+                      });
+                    },
+                    child: GraphCanvas(
+                      functions: _functions,
+                      params: _params,
+                      viewport: _viewport,
+                      showGrid: _showGrid,
+                      tangentX: _showTangent ? _marker?.$1 : null,
+                      marker: _marker,
+                    ),
                   ),
                 );
               },

@@ -529,7 +529,7 @@ void main() {
       await tester.pump();
       await tester.tap(find.byIcon(Icons.more_vert));
       await tester.pumpAndSettle();
-      final menuItem = find.text('専門ツールを開いて挿入（グラフ・周期表・表計算など）');
+      final menuItem = find.text('ツールを開く（グラフ・周期表・ChatGPTなど）');
       await tester.scrollUntilVisible(
         menuItem,
         120,
@@ -537,8 +537,11 @@ void main() {
       );
       await tester.tap(menuItem);
       await tester.pumpAndSettle();
-      expect(find.text('専門ツールを開いてノートに挿入'), findsOneWidget);
-      await tester.tap(find.text('表計算'));
+      // Tool picker sheet: search, then pick 表計算.
+      expect(find.text('選ぶとノート上にウィンドウで開きます'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, '表計算');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('表計算').last);
       await tester.pumpAndSettle();
       expect(find.byType(SheetToolScreen), findsOneWidget);
       await tester.tap(find.text('ノートに挿入'));

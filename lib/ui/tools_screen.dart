@@ -502,37 +502,296 @@ const toolCatalog = <String, List<ToolEntry>>{
   ],
 };
 
-/// Integrated tools tab: subject-folded categories, favorites, recents
-/// and search, so the editor toolbar stays simple.
-class ToolsScreen extends ConsumerStatefulWidget {
+/// Category accent colours, shared by the tools tab and the editor's
+/// tool picker so the same tool always looks the same.
+const toolCategoryColors = <String, Color>{
+  '数式': Color(0xFF4C7DD9),
+  'グラフ': Color(0xFF26A6A0),
+  '作図': Color(0xFF7A5FD0),
+  '図形': Color(0xFFAB47BC),
+  '化学': Color(0xFF2FA36B),
+  '物理': Color(0xFFE08A2E),
+  '生物・地学': Color(0xFF66BB6A),
+  '社会': Color(0xFFD94C8A),
+  '音楽': Color(0xFFEC407A),
+  '国語': Color(0xFFEF7AA0),
+  '辞書': Color(0xFF2E9BE6),
+  '文字補正': Color(0xFF5C6BC0),
+  '読み上げ': Color(0xFF26C6DA),
+  '暗記': Color(0xFFFF7043),
+  '問題演習': Color(0xFFE05252),
+  '図表': Color(0xFF8A5A2B),
+  '学習管理': Color(0xFF455A64),
+};
+
+String? toolCategoryOf(String id) {
+  for (final entry in toolCatalog.entries) {
+    if (entry.value.any((e) => e.id == id)) return entry.key;
+  }
+  return null;
+}
+
+ToolEntry? toolEntryById(String id) {
+  for (final list in toolCatalog.values) {
+    for (final e in list) {
+      if (e.id == id) return e;
+    }
+  }
+  return null;
+}
+
+/// Searchable tool picker shared by the tools tab and the note
+/// editor (where tools open as floating windows). Favourites and
+/// recents come first, then subject sections; category chips filter.
+class ToolPickerView extends ConsumerStatefulWidget {
+  const ToolPickerView({super.key, required this.onOpen, this.compact = false});
+
+  final ValueChanged<ToolEntry> onOpen;
+
+  /// True inside the editor bottom sheet (tighter padding).
+  final bool compact;
+
+  @override
+  ConsumerState<ToolPickerView> createState() => _ToolPickerViewState();
+}
+
+class _ToolPickerViewState extends ConsumerState<ToolPickerView> {
+  String _query = '';
+  String? _category; // null = すべて
+
+  bool _matches(String category, ToolEntry e) =>
+      (_category == null || _category == category) &&
+      (_query.isEmpty ||
+          e.name.contains(_query) ||
+          e.description.contains(_query) ||
+          category.contains(_query));
+
+  void _toggleFavorite(String id, bool fav) {
+    ref.read(libraryProvider.notifier).mutate((l) {
+      if (fav) {
+        l.settings.favoriteTools.remove(id);
+      } else {
+        l.settings.favoriteTools.add(id);
+      }
+    });
+  }
+
+  Widget _card(ToolEntry e, List<String> favorites) {
+    final category = toolCategoryOf(e.id) ?? '';
+    final color = toolCategoryColors[category] ?? Colors.blueGrey;
+    final fav = favorites.contains(e.id);
+    return Card(
+      margin: EdgeInsets.zero,
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: e.implemented ? () => widget.onOpen(e) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 17,
+                    backgroundColor: color.withValues(alpha: 0.16),
+                    child: Icon(e.icon, size: 19, color: color),
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: fav ? 'お気に入りから外す' : 'お気に入り',
+                    visualDensity: VisualDensity.compact,
+                    icon: Icon(
+                      fav ? Icons.star : Icons.star_border,
+                      size: 19,
+                      color: fav ? Colors.amber.shade700 : null,
+                    ),
+                    onPressed: () => _toggleFavorite(e.id, fav),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Text(
+                e.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: 2),
+              Expanded(
+                child: Text(
+                  e.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _grid(List<ToolEntry> entries, List<String> favorites) {
+    return SliverPadding(
+      padding: EdgeInsets.symmetric(horizontal: widget.compact ? 12 : 16),
+      sliver: SliverGrid(
+        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+          maxCrossAxisExtent: 250,
+          mainAxisExtent: 128,
+          crossAxisSpacing: 10,
+          mainAxisSpacing: 10,
+        ),
+        delegate: SliverChildBuilderDelegate(
+          (_, i) => _card(entries[i], favorites),
+          childCount: entries.length,
+        ),
+      ),
+    );
+  }
+
+  Widget _heading(String text, {Color? color}) {
+    return SliverPadding(
+      padding: EdgeInsets.fromLTRB(widget.compact ? 16 : 20, 18, 16, 8),
+      sliver: SliverToBoxAdapter(
+        child: Row(
+          children: [
+            if (color != null) ...[
+              Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 8),
+            ],
+            Text(
+              text,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final lib = ref.watch(libraryProvider);
+    if (lib == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    final favorites =
+        [for (final id in lib.settings.favoriteTools) toolEntryById(id)]
+            .whereType<ToolEntry>()
+            .where((e) => _matches(toolCategoryOf(e.id) ?? '', e))
+            .toList();
+    final recents =
+        [for (final id in lib.settings.recentTools) toolEntryById(id)]
+            .whereType<ToolEntry>()
+            .where((e) => _matches(toolCategoryOf(e.id) ?? '', e))
+            .toList();
+    final showShortcuts = _query.isEmpty && _category == null;
+    final anyMatch = toolCatalog.entries.any(
+      (entry) => entry.value.any((e) => _matches(entry.key, e)),
+    );
+
+    return CustomScrollView(
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            widget.compact ? 12 : 16,
+            10,
+            widget.compact ? 12 : 16,
+            0,
+          ),
+          sliver: SliverToBoxAdapter(
+            child: TextField(
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search),
+                hintText: 'ツールを検索（例：周期表、電卓、暗記）',
+                isDense: true,
+                filled: true,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.all(Radius.circular(999)),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+              onChanged: (v) => setState(() => _query = v.trim()),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: EdgeInsets.fromLTRB(widget.compact ? 12 : 16, 10, 12, 2),
+            child: Row(
+              children: [
+                ChoiceChip(
+                  label: const Text('すべて'),
+                  selected: _category == null,
+                  onSelected: (_) => setState(() => _category = null),
+                ),
+                for (final category in toolCatalog.keys) ...[
+                  const SizedBox(width: 6),
+                  ChoiceChip(
+                    avatar: CircleAvatar(
+                      radius: 5,
+                      backgroundColor:
+                          toolCategoryColors[category] ?? Colors.blueGrey,
+                    ),
+                    label: Text(category),
+                    selected: _category == category,
+                    onSelected: (sel) =>
+                        setState(() => _category = sel ? category : null),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        if (!anyMatch)
+          const SliverFillRemaining(
+            hasScrollBody: false,
+            child: Center(child: Text('見つかりませんでした')),
+          ),
+        if (showShortcuts && favorites.isNotEmpty) ...[
+          _heading('お気に入り'),
+          _grid(favorites, lib.settings.favoriteTools),
+        ],
+        if (showShortcuts && recents.isNotEmpty) ...[
+          _heading('最近使ったツール'),
+          _grid(recents, lib.settings.favoriteTools),
+        ],
+        for (final entry in toolCatalog.entries)
+          if (entry.value.any((e) => _matches(entry.key, e))) ...[
+            _heading(entry.key, color: toolCategoryColors[entry.key]),
+            _grid([
+              for (final e in entry.value)
+                if (_matches(entry.key, e)) e,
+            ], lib.settings.favoriteTools),
+          ],
+        const SliverPadding(padding: EdgeInsets.only(bottom: 28)),
+      ],
+    );
+  }
+}
+
+/// Integrated tools tab. The editor toolbar stays simple; every tool
+/// is reachable here, grouped by subject with search / favourites.
+class ToolsScreen extends ConsumerWidget {
   const ToolsScreen({super.key, required this.onOpenTab});
 
   /// Switch the home navigation tab.
   final ValueChanged<int> onOpenTab;
 
-  @override
-  ConsumerState<ToolsScreen> createState() => _ToolsScreenState();
-}
-
-class _ToolsScreenState extends ConsumerState<ToolsScreen> {
-  String _query = '';
-
-  ToolEntry? _byId(String id) {
-    for (final list in toolCatalog.values) {
-      for (final e in list) {
-        if (e.id == id) return e;
-      }
-    }
-    return null;
-  }
-
-  bool _matches(String category, ToolEntry e) =>
-      _query.isEmpty ||
-      e.name.contains(_query) ||
-      e.description.contains(_query) ||
-      category.contains(_query);
-
-  Future<void> _open(ToolEntry e) async {
+  Future<void> _open(BuildContext context, WidgetRef ref, ToolEntry e) async {
     ref
         .read(libraryProvider.notifier)
         .mutate((l) => l.settings.touchRecentTool(e.id));
@@ -563,118 +822,19 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
         MaterialPageRoute(builder: (_) => buildSubjectTool(e.action!)!),
       );
     } else if (e.tabIndex != null) {
-      widget.onOpenTab(e.tabIndex!);
+      onOpenTab(e.tabIndex!);
     } else if (e.hint != null) {
-      widget.onOpenTab(0);
+      onOpenTab(0);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(e.hint!)));
     }
   }
 
-  Widget _tile(ToolEntry e, List<String> favorites) {
-    final fav = favorites.contains(e.id);
-    return ListTile(
-      leading: Icon(e.icon),
-      title: Text(e.name),
-      subtitle: Text(e.description),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!e.implemented)
-            const Chip(
-              label: Text('準備中', style: TextStyle(fontSize: 11)),
-              visualDensity: VisualDensity.compact,
-            ),
-          IconButton(
-            tooltip: fav ? 'お気に入りから外す' : 'お気に入り',
-            icon: Icon(
-              fav ? Icons.star : Icons.star_border,
-              color: fav ? Colors.amber.shade700 : null,
-            ),
-            onPressed: () => ref.read(libraryProvider.notifier).mutate((l) {
-              if (fav) {
-                l.settings.favoriteTools.remove(e.id);
-              } else {
-                l.settings.favoriteTools.add(e.id);
-              }
-            }),
-          ),
-        ],
-      ),
-      enabled: e.implemented,
-      onTap: e.implemented ? () => _open(e) : null,
-    );
-  }
-
   @override
-  Widget build(BuildContext context) {
-    final lib = ref.watch(libraryProvider);
-    if (lib == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
-    final favorites = [for (final id in lib.settings.favoriteTools) _byId(id)]
-        .whereType<ToolEntry>()
-        .where((e) => _matches('', e))
-        .toList();
-    final recents = [for (final id in lib.settings.recentTools) _byId(id)]
-        .whereType<ToolEntry>()
-        .where((e) => _matches('', e))
-        .toList();
-
+  Widget build(BuildContext context, WidgetRef ref) {
     return Scaffold(
       appBar: AppBar(title: const Text('ツール')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'ツールを検索（例：周期表、電卓、暗記）',
-              isDense: true,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.all(Radius.circular(999)),
-              ),
-            ),
-            onChanged: (v) => setState(() => _query = v.trim()),
-          ),
-          if (favorites.isNotEmpty) ...[
-            const _Title('お気に入り'),
-            for (final e in favorites) _tile(e, lib.settings.favoriteTools),
-          ],
-          if (recents.isNotEmpty) ...[
-            const _Title('最近使用したツール'),
-            for (final e in recents) _tile(e, lib.settings.favoriteTools),
-          ],
-          for (final entry in toolCatalog.entries)
-            if (entry.value.any((e) => _matches(entry.key, e)))
-              ExpansionTile(
-                key: ValueKey('tool-${entry.key}-$_query'),
-                title: Text(
-                  entry.key,
-                  style: const TextStyle(fontWeight: FontWeight.w800),
-                ),
-                initiallyExpanded: _query.isNotEmpty,
-                children: [
-                  for (final e in entry.value)
-                    if (_matches(entry.key, e))
-                      _tile(e, lib.settings.favoriteTools),
-                ],
-              ),
-        ],
-      ),
+      body: ToolPickerView(onOpen: (e) => _open(context, ref, e)),
     );
   }
-}
-
-class _Title extends StatelessWidget {
-  const _Title(this.text);
-  final String text;
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 16, bottom: 4),
-    child: Text(
-      text,
-      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-    ),
-  );
 }

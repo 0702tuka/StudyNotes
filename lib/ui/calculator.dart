@@ -119,13 +119,36 @@ Future<String?> showCalculatorDialog(BuildContext context) {
   );
 }
 
-class _CalculatorDialog extends StatefulWidget {
+class _CalculatorDialog extends StatelessWidget {
   const _CalculatorDialog();
   @override
-  State<_CalculatorDialog> createState() => _CalculatorDialogState();
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('計算機'),
+      content: SizedBox(
+        width: 340,
+        child: CalculatorView(onPaste: (text) => Navigator.pop(context, text)),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('閉じる'),
+        ),
+      ],
+    );
+  }
 }
 
-class _CalculatorDialogState extends State<_CalculatorDialog> {
+/// Calculator body without a dialog, so it can live inside a floating
+/// tool window on the note screen. [onPaste] receives "式 = 答え".
+class CalculatorView extends StatefulWidget {
+  const CalculatorView({super.key, this.onPaste});
+  final ValueChanged<String>? onPaste;
+  @override
+  State<CalculatorView> createState() => _CalculatorViewState();
+}
+
+class _CalculatorViewState extends State<CalculatorView> {
   String _expr = '';
   String? _result;
   String? _error;
@@ -195,104 +218,92 @@ class _CalculatorDialogState extends State<_CalculatorDialog> {
       );
     }
 
-    return AlertDialog(
-      title: const Text('計算機'),
-      content: SizedBox(
-        width: 340,
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 10,
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: scheme.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  _expr.isEmpty ? '0' : _expr,
+                  style: const TextStyle(fontSize: 24),
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                decoration: BoxDecoration(
-                  color: scheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      _expr.isEmpty ? '0' : _expr,
-                      style: const TextStyle(fontSize: 24),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
+                if (_error != null)
+                  Text(
+                    _error!,
+                    style: TextStyle(color: scheme.error, fontSize: 13),
+                  )
+                else if (_result != null)
+                  Text(
+                    '= $_result',
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.bold,
+                      color: scheme.primary,
                     ),
-                    if (_error != null)
-                      Text(
-                        _error!,
-                        style: TextStyle(color: scheme.error, fontSize: 13),
-                      )
-                    else if (_result != null)
-                      Text(
-                        '= $_result',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
-                          color: scheme.primary,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (_history.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxHeight: 84),
-                  child: ListView(
-                    shrinkWrap: true,
-                    children: [
-                      for (final h in _history.take(6))
-                        InkWell(
-                          onTap: () => setState(() {
-                            _expr = h.split(' = ').first;
-                            _result = null;
-                            _error = null;
-                          }),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: Text(
-                              h,
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                color: scheme.onSurfaceVariant,
-                                fontSize: 13,
-                              ),
-                            ),
+                  ),
+              ],
+            ),
+          ),
+          if (_history.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            ConstrainedBox(
+              constraints: const BoxConstraints(maxHeight: 84),
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final h in _history.take(6))
+                    InkWell(
+                      onTap: () => setState(() {
+                        _expr = h.split(' = ').first;
+                        _result = null;
+                        _error = null;
+                      }),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          h,
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 13,
                           ),
                         ),
-                    ],
-                  ),
-                ),
-              ],
-              const SizedBox(height: 8),
-              Row(children: [btn('C'), btn('('), btn(')'), btn('%'), btn('⌫')]),
-              Row(children: [btn('7'), btn('8'), btn('9'), btn('÷')]),
-              Row(children: [btn('4'), btn('5'), btn('6'), btn('×')]),
-              Row(children: [btn('1'), btn('2'), btn('3'), btn('-')]),
-              Row(children: [btn('0', wide: true), btn('.'), btn('+')]),
-              Row(children: [btn('=', accent: true)]),
-            ],
-          ),
-        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: 8),
+          Row(children: [btn('C'), btn('('), btn(')'), btn('%'), btn('⌫')]),
+          Row(children: [btn('7'), btn('8'), btn('9'), btn('÷')]),
+          Row(children: [btn('4'), btn('5'), btn('6'), btn('×')]),
+          Row(children: [btn('1'), btn('2'), btn('3'), btn('-')]),
+          Row(children: [btn('0', wide: true), btn('.'), btn('+')]),
+          Row(children: [btn('=', accent: true)]),
+          if (widget.onPaste != null) ...[
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              onPressed: _result == null
+                  ? null
+                  : () => widget.onPaste!('$_expr = $_result'),
+              icon: const Icon(Icons.content_paste, size: 18),
+              label: const Text('ページに貼る'),
+            ),
+          ],
+        ],
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('閉じる'),
-        ),
-        FilledButton.icon(
-          onPressed: _result == null
-              ? null
-              : () => Navigator.pop(context, '$_expr = $_result'),
-          icon: const Icon(Icons.content_paste, size: 18),
-          label: const Text('ページに貼る'),
-        ),
-      ],
     );
   }
 }

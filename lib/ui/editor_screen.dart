@@ -49,6 +49,15 @@ import 'graph_tool.dart';
 import 'problem_screen.dart';
 import 'stats_tool.dart';
 import 'subject_tools.dart';
+import 'tool_windows.dart';
+import 'tools_screen.dart';
+import 'flashcards_screen.dart';
+import 'exam_screen.dart';
+import 'timer_screen.dart';
+import 'alarm_screen.dart';
+import 'recording_screen.dart';
+import 'analytics_screen.dart';
+import 'ocr_cards_screen.dart';
 import 'text_fonts.dart';
 
 part 'editor_page_tools.dart';
@@ -131,6 +140,10 @@ class EditorScreen extends ConsumerStatefulWidget {
 
 class _EditorScreenState extends ConsumerState<EditorScreen> {
   late final LibraryNotifier _notifier;
+
+  /// Floating tool windows (graph, periodic table, ChatGPT…) that stay
+  /// open on top of the note while writing.
+  final _toolWindows = ToolWindowController();
 
   @override
   void initState() {
@@ -1931,6 +1944,14 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       autofocus: true,
       onKeyEvent: (node, event) {
         if (_msFocus.hasFocus) return KeyEventResult.ignored;
+        // Typing inside a floating tool window (or any text field)
+        // must not trigger note shortcuts like page arrows / undo.
+        final focusContext = FocusManager.instance.primaryFocus?.context;
+        if (focusContext != null &&
+            focusContext.findAncestorWidgetOfExactType<EditableText>() !=
+                null) {
+          return KeyEventResult.ignored;
+        }
         if (event is! KeyDownEvent) return KeyEventResult.ignored;
         final ctrl =
             HardwareKeyboard.instance.isControlPressed ||
@@ -2076,7 +2097,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ),
                   const PopupMenuItem(
                     value: 'chatgpt',
-                    child: Text('ChatGPTを開く（ノート内容をコピー）'),
+                    child: Text('ChatGPTをウィンドウで開く（ノート内容をコピー）'),
                   ),
                   const PopupMenuItem(
                     value: 'imageCamera',
@@ -2091,7 +2112,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     child: Text('録音と同期再生'),
                   ),
                   const PopupMenuItem(value: 'ruler', child: Text('定規を表示／隠す')),
-                  const PopupMenuItem(value: 'calculator', child: Text('計算機')),
+                  const PopupMenuItem(
+                    value: 'calculator',
+                    child: Text('計算機をウィンドウで開く'),
+                  ),
                   PopupMenuItem(
                     value: 'record',
                     child: Text(_recording ? '録音を停止して保存' : '録音を開始'),
@@ -2169,7 +2193,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ),
                   const PopupMenuItem(
                     value: 'subjectTools',
-                    child: Text('専門ツールを開いて挿入（グラフ・周期表・表計算など）'),
+                    child: Text('ツールを開く（グラフ・周期表・ChatGPTなど）'),
                   ),
                   const PopupMenuItem(
                     value: 'advancedEdit',
@@ -2774,6 +2798,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   ],
                 ),
                 _floatingToolbox(),
+                ToolWindowLayer(controller: _toolWindows),
               ],
             ),
           ),
@@ -4798,10 +4823,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               ),
             ),
             Tooltip(
-              message: '計算機',
+              message: 'ツール（グラフ・周期表・ChatGPTなどをウィンドウで開く）',
               child: InkWell(
                 borderRadius: BorderRadius.circular(999),
-                onTap: _openCalculator,
+                onTap: _toolPickerSheet,
                 child: Container(
                   width: 42,
                   height: 42,
@@ -4810,7 +4835,27 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     vertical: 6,
                   ),
                   child: Icon(
-                    Icons.calculate_outlined,
+                    Icons.apps_outlined,
+                    size: 21,
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+              ),
+            ),
+            Tooltip(
+              message: 'ChatGPTをウィンドウで開く',
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _openChatGptWindow,
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: 2,
+                    vertical: 6,
+                  ),
+                  child: Icon(
+                    Icons.chat_bubble_outline,
                     size: 21,
                     color: Theme.of(context).colorScheme.onSurfaceVariant,
                   ),
@@ -5797,7 +5842,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       case 'pdfText':
         _showPageText();
       case 'chatgpt':
-        await openChatGpt(context, prompt: _chatGptPrompt());
+        _openChatGptWindow();
       case 'imageCamera':
         await _insertImageFromCamera();
       case 'redSheetColor':
@@ -5812,7 +5857,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
           }
         });
       case 'calculator':
-        await _openCalculator();
+        _openCalculatorWindow();
       case 'compass':
         setState(() => _compassVisible = !_compassVisible);
       case 'protractor':
@@ -5849,7 +5894,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       case 'addObject':
         await _addObjectMenu();
       case 'subjectTools':
-        await _subjectToolMenu();
+        await _toolPickerSheet();
       case 'advancedEdit':
         await _advancedEditSheet();
       case 'beautifyPage':
@@ -5982,9 +6027,25 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     return out;
   }
 
-  Future<void> _openCalculator() async {
-    final text = await showCalculatorDialog(context);
-    if (text == null || !mounted) return;
+  /// Calculator as a floating window; 「ページに貼る」 drops the
+  /// result onto the page and keeps the window open.
+  void _openCalculatorWindow() {
+    _toolWindows.open(
+      id: 'calculator',
+      title: '計算機',
+      icon: Icons.calculate_outlined,
+      initialSize: const Size(340, 520),
+      builder: (_) => Scaffold(
+        body: Padding(
+          padding: const EdgeInsets.all(12),
+          child: CalculatorView(onPaste: _pasteCalcResult),
+        ),
+      ),
+    );
+  }
+
+  void _pasteCalcResult(String text) {
+    if (!mounted) return;
     _history.push(_page.strokes, texts: _page.texts);
     final center = _viewport == Size.zero
         ? const Offset(80, 80)
@@ -5999,10 +6060,180 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         colorValue: Color(_color).withValues(alpha: _opacity).toARGB32(),
       ),
     );
+    setState(() {});
     _changed();
     ScaffoldMessenger.of(context)
         .showSnackBar(const SnackBar(content: Text('計算結果をページに貼りました')));
   }
+
+  /// ChatGPT as a floating window over the note (in-app WebView;
+  /// Windows uses WebView2). The note text is copied for pasting.
+  void _openChatGptWindow() {
+    final prompt = _chatGptPrompt();
+    _toolWindows.open(
+      id: 'chatgpt',
+      title: 'ChatGPT',
+      icon: Icons.chat_bubble_outline,
+      initialSize: const Size(520, 640),
+      // Platform views do not follow Transform scaling reliably.
+      zoomable: false,
+      builder: (_) => ChatGptView(initialPrompt: prompt),
+    );
+    // Re-opening an existing window should refresh the copied prompt.
+    if (prompt.trim().isNotEmpty) {
+      Clipboard.setData(ClipboardData(text: prompt));
+    }
+  }
+
+  /// The single entry point for every tool: searchable picker sheet;
+  /// the chosen tool opens as a floating window on the note.
+  Future<void> _toolPickerSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: SizedBox(
+          height: MediaQuery.sizeOf(ctx).height * 0.82,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 8, 0),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'ツール',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                    const Text(
+                      '選ぶとノート上にウィンドウで開きます',
+                      style: TextStyle(fontSize: 12, color: Colors.grey),
+                    ),
+                    IconButton(
+                      tooltip: '閉じる',
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.pop(ctx),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ToolPickerView(
+                  compact: true,
+                  onOpen: (e) {
+                    Navigator.pop(ctx);
+                    _openToolWindow(e);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Open a catalog tool as a floating window on the note.
+  void _openToolWindow(ToolEntry e) {
+    ref
+        .read(libraryProvider.notifier)
+        .mutate((l) => l.settings.touchRecentTool(e.id));
+    switch (e.action) {
+      case 'calculator':
+        _openCalculatorWindow();
+        return;
+      case 'chatgpt':
+        _openChatGptWindow();
+        return;
+      case 'spell':
+        showTextToolsDialog(context, initialText: '');
+        return;
+    }
+    // Specialist tools that can insert their result into the note.
+    final kind = _specialistKindFor(e.id);
+    if (kind != null) {
+      _openSpecialistTool(kind);
+      return;
+    }
+    final Widget? screen = switch (e.action) {
+      'math-drill' => const MathDrillScreen(),
+      'ocr-cards' => const OcrCardsScreen(),
+      'ink-models' => const MlKitModelsScreen(),
+      _ => e.action == null ? null : buildSubjectTool(e.action!),
+    };
+    if (screen != null) {
+      _toolWindows.open(
+        id: e.id,
+        title: e.name,
+        icon: e.icon,
+        builder: (_) => screen,
+      );
+      return;
+    }
+    if (e.tabIndex != null) {
+      final tabScreen = switch (e.tabIndex) {
+        1 => const FlashcardsScreen(),
+        2 => const TimerScreen(),
+        3 => const AlarmScreen(),
+        4 => const RecordingScreen(),
+        5 => const ExamScreen(),
+        6 => const AnalyticsScreen(),
+        7 => const ProblemScreen(),
+        _ => null,
+      };
+      if (tabScreen != null) {
+        _toolWindows.open(
+          id: e.id,
+          title: e.name,
+          icon: e.icon,
+          builder: (_) => tabScreen,
+        );
+        return;
+      }
+    }
+    if (e.hint != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.hint!)));
+    }
+  }
+
+  /// Catalog id → specialist DynamicObject kind (insertable tools).
+  String? _specialistKindFor(String id) => switch (id) {
+    'function-graph' => 'graph',
+    'stats-graph' => 'stats',
+    'periodic' => 'periodic',
+    'sheet' => 'sheet',
+    'physics' => 'force',
+    'motion-graph' => 'motion',
+    'physics-formula' => 'physics',
+    'circuit' => 'circuit',
+    'wave' => 'wave',
+    'punnett' => 'punnett',
+    'food-chain' => 'foodchain',
+    'strata' => 'strata',
+    'solar-system' => 'solar',
+    'moon-phase' => 'moon',
+    'timeline' => 'timeline',
+    'relation' => 'relation',
+    'prefecture-map' => 'map',
+    'music-staff' => 'music',
+    'chord' => 'chord',
+    'vertical-text' => 'vertical',
+    'ruby-text' => 'ruby',
+    'flowchart' => 'flowchart',
+    'mindmap' => 'mindmap',
+    'truth-table' => 'truthtable',
+    'population-pyramid' => 'pyramid',
+    'supply-demand' => 'supplydemand',
+    _ => null,
+  };
 
   Future<void> _marginSheet() async {
     final page = _page;
@@ -7388,6 +7619,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   @override
   void dispose() {
+    _toolWindows.dispose();
     widget.syncIn?.removeListener(_applySyncIn);
     _textLongPressTimer?.cancel();
     _recordTimer?.cancel();
