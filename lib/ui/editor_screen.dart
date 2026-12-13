@@ -37,7 +37,10 @@ import 'paper_picker.dart';
 import 'recording_actions.dart';
 import 'ruler.dart';
 import 'pencilkit_screen.dart';
+import 'graph_tool.dart';
 import 'problem_screen.dart';
+import 'stats_tool.dart';
+import 'subject_tools.dart';
 import 'text_fonts.dart';
 
 part 'editor_page_tools.dart';
@@ -2137,6 +2140,10 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   const PopupMenuItem(
                     value: 'addObject',
                     child: Text('動的オブジェクトを追加'),
+                  ),
+                  const PopupMenuItem(
+                    value: 'subjectTools',
+                    child: Text('専門ツールを開いて挿入（グラフ・周期表・表計算など）'),
                   ),
                   const PopupMenuItem(
                     value: 'advancedEdit',
@@ -5732,6 +5739,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         await _pdfEditSheet();
       case 'addObject':
         await _addObjectMenu();
+      case 'subjectTools':
+        await _subjectToolMenu();
       case 'advancedEdit':
         await _advancedEditSheet();
       case 'operability':

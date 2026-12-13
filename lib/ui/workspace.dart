@@ -13,7 +13,9 @@ import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'flashcards_screen.dart';
 import 'problem_screen.dart';
+import 'graph_tool.dart';
 import 'home_screen.dart';
+import 'periodic_screen.dart';
 import 'recording_screen.dart';
 import 'settings_screen.dart';
 import 'timer_screen.dart';
@@ -39,6 +41,8 @@ enum TabKind {
   analytics('分析', Icons.insights_outlined),
   problems('問題・復習', Icons.quiz_outlined),
   chatgpt('ChatGPT', Icons.chat_bubble_outline),
+  graph('関数グラフ', Icons.show_chart_outlined),
+  periodic('周期表', Icons.grid_view_outlined),
   settings('設定', Icons.settings_outlined);
 
   const TabKind(this.label, this.icon);
@@ -672,6 +676,10 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         return const ProblemScreen();
       case TabKind.chatgpt:
         return const ChatGptScreen();
+      case TabKind.graph:
+        return const GraphToolScreen();
+      case TabKind.periodic:
+        return const PeriodicScreen();
       case TabKind.settings:
         return const SettingsScreen();
     }

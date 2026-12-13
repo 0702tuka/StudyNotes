@@ -251,6 +251,10 @@ void main() {
       await tester.enterText(find.byType(TextField), '周期表');
       await tester.pumpAndSettle();
       expect(find.text('周期表'), findsWidgets);
+      // Phase 3: periodic table is implemented, no longer 準備中.
+      expect(find.text('準備中'), findsNothing);
+      await tester.enterText(find.byType(TextField), '手書き文字認識');
+      await tester.pumpAndSettle();
       expect(find.text('準備中'), findsWidgets);
       await tester.enterText(find.byType(TextField), '暗記カード');
       await tester.pumpAndSettle();

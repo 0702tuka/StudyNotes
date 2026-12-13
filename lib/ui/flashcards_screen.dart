@@ -12,6 +12,7 @@ import '../models/models.dart';
 import '../services/card_csv.dart';
 import '../services/library_provider.dart';
 import 'chatgpt_screen.dart';
+import 'tts_screen.dart';
 
 class FlashcardsScreen extends ConsumerStatefulWidget {
   const FlashcardsScreen({super.key});
@@ -198,18 +199,34 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                           ),
-                          trailing: PopupMenuButton<String>(
-                            onSelected: (a) {
-                              if (a == 'edit') _editCard(c);
-                              if (a == 'delete') {
-                                ref
-                                    .read(libraryProvider.notifier)
-                                    .mutate((lib) => lib.cards.remove(c));
-                              }
-                            },
-                            itemBuilder: (_) => const [
-                              PopupMenuItem(value: 'edit', child: Text('編集')),
-                              PopupMenuItem(value: 'delete', child: Text('削除')),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: '読み上げ',
+                                icon: const Icon(Icons.volume_up_outlined),
+                                onPressed: () => _speakCard(c.front),
+                              ),
+                              PopupMenuButton<String>(
+                                onSelected: (a) {
+                                  if (a == 'edit') _editCard(c);
+                                  if (a == 'delete') {
+                                    ref
+                                        .read(libraryProvider.notifier)
+                                        .mutate((lib) => lib.cards.remove(c));
+                                  }
+                                },
+                                itemBuilder: (_) => const [
+                                  PopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('編集'),
+                                  ),
+                                  PopupMenuItem(
+                                    value: 'delete',
+                                    child: Text('削除'),
+                                  ),
+                                ],
+                              ),
                             ],
                           ),
                           onTap: () => _editCard(c),
@@ -220,6 +237,14 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
         ],
       ),
     );
+  }
+
+  Future<void> _speakCard(String text) async {
+    final ok = await speakEnglish(text);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('この端末では英語の音声合成が利用できません')));
+    }
   }
 
   Widget _folderCard({
@@ -1291,7 +1316,31 @@ class _StudySessionState extends ConsumerState<_StudySession> {
                                     label: const Text('音声を再生'),
                                   ),
                                 ],
-                                const SizedBox(height: 16),
+                                const SizedBox(height: 12),
+                                OutlinedButton.icon(
+                                  onPressed: () async {
+                                    final messenger = ScaffoldMessenger.of(
+                                      context,
+                                    );
+                                    final ok = await speakEnglish(
+                                      _showBack
+                                          ? _queue[_index].back
+                                          : _queue[_index].front,
+                                    );
+                                    if (!ok && mounted) {
+                                      messenger.showSnackBar(
+                                        const SnackBar(
+                                          content: Text(
+                                            'この端末では英語の音声合成が利用できません',
+                                          ),
+                                        ),
+                                      );
+                                    }
+                                  },
+                                  icon: const Icon(Icons.volume_up_outlined),
+                                  label: const Text('読み上げ'),
+                                ),
+                                const SizedBox(height: 12),
                                 Text(
                                   _showBack ? 'タップで表面へ' : 'タップで答えを表示',
                                   style: const TextStyle(color: Colors.grey),

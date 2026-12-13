@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../services/library_provider.dart';
 import 'calculator.dart';
 import 'chatgpt_screen.dart';
+import 'subject_tools.dart';
 
 /// One entry in the integrated tools catalog. [tabIndex] switches the
 /// home navigation; [action] runs directly; entries with neither are
@@ -48,16 +49,29 @@ const toolCatalog = <String, List<ToolEntry>>{
       Icons.functions_outlined,
       hint: 'ノートのツールバーの数式ボタンから使えます',
     ),
-    ToolEntry('math-calc', '数式計算', '展開・因数分解・方程式', Icons.exposure_outlined),
+    ToolEntry(
+      'math-calc',
+      '数式計算',
+      '展開・因数分解・方程式・微分積分・統計（途中式つき）',
+      Icons.exposure_outlined,
+      action: 'math-calc',
+    ),
   ],
   'グラフ': [
     ToolEntry(
       'function-graph',
       '関数グラフ',
-      '一次・二次・三角関数などのグラフ',
+      '一次・二次・三角関数、陰関数、不等式、接線・交点',
       Icons.show_chart_outlined,
+      action: 'function-graph',
     ),
-    ToolEntry('stats-graph', '統計グラフ', 'ヒストグラム・箱ひげ図', Icons.bar_chart_outlined),
+    ToolEntry(
+      'stats-graph',
+      '統計グラフ',
+      '棒・円・折れ線・箱ひげ図・散布図・ヒストグラム',
+      Icons.bar_chart_outlined,
+      action: 'stats-graph',
+    ),
   ],
   '作図': [
     ToolEntry(
@@ -113,13 +127,200 @@ const toolCatalog = <String, List<ToolEntry>>{
     ),
   ],
   '化学': [
-    ToolEntry('periodic', '周期表', '全118元素の情報とテスト', Icons.grid_view_outlined),
-    ToolEntry('mol', 'モル計算', '分子量・物質量・濃度の計算', Icons.science_outlined),
+    ToolEntry(
+      'periodic',
+      '周期表',
+      '全118元素の情報・比較・テスト・暗記カード登録',
+      Icons.grid_view_outlined,
+      action: 'periodic',
+    ),
+    ToolEntry(
+      'mol',
+      'モル計算',
+      '分子量・物質量・濃度・反応式の係数・電子配置',
+      Icons.science_outlined,
+      action: 'mol',
+    ),
   ],
-  '物理': [ToolEntry('physics', '物理公式・作図', '力の作図・電気回路・波形', Icons.bolt_outlined)],
+  '物理': [
+    ToolEntry(
+      'physics',
+      '力の作図',
+      '矢印で力を追加し、成分分解と合力を計算',
+      Icons.open_with_outlined,
+      action: 'physics',
+    ),
+    ToolEntry(
+      'motion-graph',
+      '運動グラフ',
+      'v-t／a-t／x-tグラフと等加速度運動の公式計算',
+      Icons.trending_up_outlined,
+      action: 'motion-graph',
+    ),
+    ToolEntry(
+      'physics-formula',
+      '物理公式計算',
+      '力学・電気・波動の主要公式（途中式つき）',
+      Icons.bolt_outlined,
+      action: 'physics-formula',
+    ),
+    ToolEntry(
+      'unit-convert',
+      '単位換算',
+      '長さ・質量・速さ・圧力・温度などの換算',
+      Icons.swap_horiz_outlined,
+      action: 'unit-convert',
+    ),
+    ToolEntry(
+      'physics-constants',
+      '物理定数一覧',
+      '光速・プランク定数など主要定数',
+      Icons.list_alt_outlined,
+      action: 'physics-constants',
+    ),
+    ToolEntry(
+      'circuit',
+      '電気回路図',
+      '素子を配置して描画、直列・並列の合成抵抗計算',
+      Icons.electrical_services_outlined,
+      action: 'circuit',
+    ),
+    ToolEntry(
+      'wave',
+      '波形・干渉',
+      '正弦波のパラメータ描画と重ね合わせ',
+      Icons.waves_outlined,
+      action: 'wave',
+    ),
+  ],
+  '生物・地学': [
+    ToolEntry(
+      'punnett',
+      '遺伝の組み合わせ表',
+      'パネットスクエアと遺伝子型比・表現型比',
+      Icons.grid_on_outlined,
+      action: 'punnett',
+    ),
+    ToolEntry(
+      'food-chain',
+      '食物連鎖図',
+      '生物と「食べられる→食べる」の矢印を描画',
+      Icons.eco_outlined,
+      action: 'food-chain',
+    ),
+    ToolEntry(
+      'strata',
+      '地層図',
+      '層を追加・並べ替えて地層を描画',
+      Icons.layers_outlined,
+      action: 'strata',
+    ),
+    ToolEntry(
+      'solar-system',
+      '太陽系モデル',
+      '惑星データと公転アニメーション',
+      Icons.public_outlined,
+      action: 'solar-system',
+    ),
+    ToolEntry(
+      'moon-phase',
+      '月の満ち欠け',
+      '日付から月齢を計算して月の形を描画',
+      Icons.nightlight_outlined,
+      action: 'moon-phase',
+    ),
+    ToolEntry(
+      'weather-symbols',
+      '気象記号一覧',
+      '天気・前線・風向風力などの記号',
+      Icons.cloud_outlined,
+      action: 'weather-symbols',
+    ),
+  ],
+  '社会': [
+    ToolEntry(
+      'timeline',
+      '年表作成',
+      '出来事を追加して年代順の年表を作成',
+      Icons.timeline_outlined,
+      action: 'timeline',
+    ),
+    ToolEntry(
+      'relation',
+      '人物相関図',
+      '人物と関係の矢印・ラベルを描画',
+      Icons.hub_outlined,
+      action: 'relation',
+    ),
+    ToolEntry(
+      'prefecture-map',
+      '白地図色分け',
+      '都道府県をタップして色塗り（簡易タイル地図）',
+      Icons.map_outlined,
+      action: 'prefecture-map',
+    ),
+  ],
+  '音楽': [
+    ToolEntry(
+      'music-staff',
+      '音符入力',
+      '五線譜タップで音符配置・吸着・合成音再生',
+      Icons.music_note_outlined,
+      action: 'music-staff',
+    ),
+    ToolEntry(
+      'chord',
+      'コード表',
+      '主要コードの構成音とギター指板図',
+      Icons.piano_outlined,
+      action: 'chord',
+    ),
+    ToolEntry(
+      'metronome',
+      'メトロノーム',
+      'BPM・拍子設定、音と視覚表示、タップ測定',
+      Icons.timer_outlined,
+      action: 'metronome',
+    ),
+  ],
+  '国語': [
+    ToolEntry(
+      'vertical-text',
+      '縦書きエディター',
+      '入力した文章を縦書きで表示',
+      Icons.vertical_align_top_outlined,
+      action: 'vertical-text',
+    ),
+    ToolEntry(
+      'ruby-text',
+      'ルビ入力',
+      '漢字[読み]記法でふりがな表示',
+      Icons.text_fields_outlined,
+      action: 'ruby-text',
+    ),
+    ToolEntry(
+      'kobun',
+      '古文単語帳',
+      '内蔵単語の検索と暗記カード登録',
+      Icons.menu_book_outlined,
+      action: 'kobun',
+    ),
+  ],
   '辞書': [
-    ToolEntry('kanji', '漢字辞書', '読み・画数・部首・書き順', Icons.translate_outlined),
-    ToolEntry('english-dict', '英単語辞書', '意味と発音の確認', Icons.menu_book_outlined),
+    ToolEntry(
+      'kanji',
+      '漢字辞書',
+      '読み・画数・部首・書き順練習・テスト',
+      Icons.translate_outlined,
+      action: 'kanji',
+    ),
+    ToolEntry(
+      'english-dict',
+      '英単語辞書',
+      '意味の検索・発音の読み上げ・暗記カード登録',
+      Icons.menu_book_outlined,
+      action: 'english-dict',
+    ),
     ToolEntry(
       'chatgpt',
       'ChatGPT',
@@ -133,7 +334,13 @@ const toolCatalog = <String, List<ToolEntry>>{
     ToolEntry('spell', 'スペルチェック', '英語・ローマ字の修正候補', Icons.spellcheck_outlined),
   ],
   '読み上げ': [
-    ToolEntry('tts', '英単語・英文の読み上げ', 'OS標準の音声合成', Icons.volume_up_outlined),
+    ToolEntry(
+      'tts',
+      '英単語・英文の読み上げ',
+      'OS標準の音声合成、単語リスト再生、ディクテーション',
+      Icons.volume_up_outlined,
+      action: 'tts',
+    ),
   ],
   '暗記': [
     ToolEntry(
@@ -177,15 +384,57 @@ const toolCatalog = <String, List<ToolEntry>>{
   ],
   '図表': [
     ToolEntry(
+      'sheet',
+      '表計算',
+      'セル入力とSUM・AVERAGEなどの簡易式',
+      Icons.table_chart_outlined,
+      action: 'sheet',
+    ),
+    ToolEntry(
+      'flowchart',
+      'フローチャート',
+      'ノードと矢印で流れ図を描画',
+      Icons.account_tree_outlined,
+      action: 'flowchart',
+    ),
+    ToolEntry(
+      'mindmap',
+      'マインドマップ',
+      '中心テーマから枝を広げて整理',
+      Icons.bubble_chart_outlined,
+      action: 'mindmap',
+    ),
+    ToolEntry(
+      'truth-table',
+      '真理値表',
+      '論理式から真理値表を生成',
+      Icons.fact_check_outlined,
+      action: 'truth-table',
+    ),
+    ToolEntry(
+      'population-pyramid',
+      '人口ピラミッド',
+      '年齢層別データから描画',
+      Icons.people_outlined,
+      action: 'population-pyramid',
+    ),
+    ToolEntry(
+      'supply-demand',
+      '需要・供給曲線',
+      'パラメータで描画し均衡点・余剰を計算',
+      Icons.swap_horiz_outlined,
+      action: 'supply-demand',
+    ),
+    ToolEntry(
       'table-shape',
-      '表',
+      '表（図形）',
       '行・列を指定してノートに配置',
       Icons.table_chart_outlined,
       hint: 'ノートの図形メニューから「表」を選ぶと使えます',
     ),
     ToolEntry(
       'timeline-paper',
-      '年表',
+      '年表用紙',
       '年表・比較年表の用紙テンプレート',
       Icons.timeline_outlined,
       hint: '用紙設定で「歴史」カテゴリから選べます',
@@ -255,6 +504,11 @@ class _ToolsScreenState extends ConsumerState<ToolsScreen> {
       await showCalculatorDialog(context);
     } else if (e.action == 'chatgpt') {
       await openChatGpt(context);
+    } else if (e.action != null && buildSubjectTool(e.action!) != null) {
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => buildSubjectTool(e.action!)!),
+      );
     } else if (e.tabIndex != null) {
       widget.onOpenTab(e.tabIndex!);
     } else if (e.hint != null) {

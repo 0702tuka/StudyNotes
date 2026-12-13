@@ -43,6 +43,8 @@ extension _EditorBatch2 on _EditorScreenState {
                   _selectedObjects.add(o.id);
                 }
               })
+            : specialistObjectKinds.contains(o.kind)
+            ? () => _editDynamicObject(o)
             : null,
         onDoubleTap: () => _editDynamicObject(o),
         onLongPress: () => _dynamicObjectMenu(o),
@@ -278,6 +280,63 @@ extension _EditorBatch2 on _EditorScreenState {
             ),
           ],
         );
+      case 'graph':
+        final graphData = parseGraphObjectData(d);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            title,
+            Expanded(
+              child: GraphCanvas(
+                functions: graphData.functions,
+                params: graphData.params,
+                viewport: graphData.viewport,
+                showGrid: graphData.showGrid,
+              ),
+            ),
+          ],
+        );
+      case 'stats':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            title,
+            Expanded(child: StatsCanvas(data: parseStatsObjectData(d))),
+          ],
+        );
+      case 'periodic':
+      case 'sheet':
+      case 'force':
+      case 'motion':
+      case 'physics':
+      case 'circuit':
+      case 'wave':
+      case 'punnett':
+      case 'foodchain':
+      case 'strata':
+      case 'solar':
+      case 'moon':
+      case 'timeline':
+      case 'relation':
+      case 'map':
+      case 'music':
+      case 'chord':
+      case 'vertical':
+      case 'ruby':
+      case 'flowchart':
+      case 'mindmap':
+      case 'truthtable':
+      case 'pyramid':
+      case 'supplydemand':
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            title,
+            Expanded(
+              child: SubjectObjectCanvas(kind: o.kind, data: d),
+            ),
+          ],
+        );
       default:
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -345,12 +404,90 @@ extension _EditorBatch2 on _EditorScreenState {
                   title: Text(DynamicObject.kindLabel(k)),
                   onTap: () => Navigator.pop(ctx, k),
                 ),
+              const Divider(),
+              const ListTile(title: Text('専門ツール（開いて結果を挿入）')),
+              for (final (kind, label, icon) in specialistToolMenu)
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  onTap: () => Navigator.pop(ctx, 'tool:$kind'),
+                ),
             ],
           ),
         ),
       ),
     );
-    if (kind != null) await _addDynamicObject(kind);
+    if (kind == null) return;
+    if (kind.startsWith('tool:')) {
+      await _openSpecialistTool(kind.substring(5));
+    } else {
+      await _addDynamicObject(kind);
+    }
+  }
+
+  /// Specialist-tool picker (graph / stats / periodic / sheet / …):
+  /// opens the tool and inserts its result as a DynamicObject.
+  Future<void> _subjectToolMenu() async {
+    final kind = await showModalBottomSheet<String>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const ListTile(
+                title: Text(
+                  '専門ツールを開いてノートに挿入',
+                  style: TextStyle(fontWeight: FontWeight.w800),
+                ),
+              ),
+              for (final (toolKind, label, icon) in specialistToolMenu)
+                ListTile(
+                  leading: Icon(icon),
+                  title: Text(label),
+                  onTap: () => Navigator.pop(ctx, toolKind),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (kind != null) await _openSpecialistTool(kind);
+  }
+
+  Future<void> _openSpecialistTool(
+    String kind, {
+    DynamicObject? existing,
+  }) async {
+    final screen = buildSpecialistTool(
+      kind,
+      initialData: existing?.data,
+      onInsert: (insertKind, data) {
+        final cleaned = Map<String, dynamic>.from(data)..remove('kind');
+        cleaned['title'] ??= DynamicObject.kindLabel(insertKind);
+        if (existing != null) {
+          existing.data = cleaned;
+        } else {
+          final offset = (_page.objects.length % 5) * 28.0;
+          _page.objects.add(
+            DynamicObject(
+              kind: insertKind,
+              x: 90 + offset,
+              y: 90 + offset,
+              width: insertKind == 'sheet' || insertKind == 'map' ? 420 : 360,
+              height: insertKind == 'timeline' ? 320 : 260,
+              data: cleaned,
+            ),
+          );
+        }
+        setState(() => _objectMode = true);
+        _changed();
+        final navigator = Navigator.of(context);
+        if (navigator.canPop()) navigator.pop();
+      },
+    );
+    if (screen == null) return;
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => screen));
   }
 
   Future<void> _addDynamicObject(String kind) async {
@@ -394,6 +531,10 @@ extension _EditorBatch2 on _EditorScreenState {
   }
 
   Future<void> _editDynamicObject(DynamicObject o) async {
+    if (specialistObjectKinds.contains(o.kind)) {
+      await _openSpecialistTool(o.kind, existing: o);
+      return;
+    }
     final titleC = TextEditingController(text: o.title);
     final bodyText = switch (o.kind) {
       'table' =>

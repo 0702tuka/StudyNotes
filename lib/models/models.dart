@@ -1818,6 +1818,7 @@ class AppSettings {
     this.toolbarPreset = '標準',
     List<String>? quickTools,
     List<CustomStamp>? customStamps,
+    this.kanjiWeakJson,
   }) : customPaperDesigns = customPaperDesigns ?? [],
        favoritePapers = favoritePapers ?? [],
        recentPapers = recentPapers ?? [],
@@ -1913,6 +1914,10 @@ class AppSettings {
   List<String> quickTools;
   List<CustomStamp> customStamps;
 
+  /// Serialized kanji weak-record JSON (see data/kanji_data.dart).
+  /// Null in older saves; treated as empty.
+  String? kanjiWeakJson;
+
   /// Record a paper template as recently used (most recent first).
   void touchRecentPaper(PaperTemplate paper) {
     recentPapers.remove(paper.name);
@@ -1970,6 +1975,7 @@ class AppSettings {
     'toolbarPreset': toolbarPreset,
     'quickTools': quickTools,
     'customStamps': customStamps.map((e) => e.toJson()).toList(),
+    if (kanjiWeakJson != null) 'kanjiWeakJson': kanjiWeakJson,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -2037,6 +2043,7 @@ class AppSettings {
     customStamps: ((j['customStamps'] as List?) ?? [])
         .map((e) => CustomStamp.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
+    kanjiWeakJson: j['kanjiWeakJson'] as String?,
   );
 }
 
@@ -2509,6 +2516,32 @@ class DynamicObject {
     'link' => '参照リンク',
     'timer' => '問題演習タイマー',
     'problem' => '問題',
+    'graph' => '関数グラフ',
+    'stats' => '統計グラフ',
+    'periodic' => '周期表',
+    'sheet' => '表計算',
+    'force' => '力の作図',
+    'motion' => '運動グラフ',
+    'physics' => '物理公式計算',
+    'circuit' => '電気回路図',
+    'wave' => '波形・干渉',
+    'punnett' => '遺伝の組み合わせ表',
+    'foodchain' => '食物連鎖図',
+    'strata' => '地層図',
+    'solar' => '太陽系モデル',
+    'moon' => '月の満ち欠け',
+    'timeline' => '年表',
+    'relation' => '人物相関図',
+    'map' => '白地図色分け',
+    'music' => '音符入力',
+    'chord' => 'コード',
+    'vertical' => '縦書き',
+    'ruby' => 'ルビ付き文章',
+    'flowchart' => 'フローチャート',
+    'mindmap' => 'マインドマップ',
+    'truthtable' => '真理値表',
+    'pyramid' => '人口ピラミッド',
+    'supplydemand' => '需要・供給曲線',
     _ => k,
   };
   DynamicObject copy({bool freshId = false}) => DynamicObject(
