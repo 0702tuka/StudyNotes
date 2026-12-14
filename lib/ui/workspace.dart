@@ -21,6 +21,7 @@ import 'recording_screen.dart';
 import 'settings_screen.dart';
 import 'timer_screen.dart';
 import 'tools_screen.dart';
+import 'workbook_screen.dart';
 
 /// Chrome-style workspace: multi-tabs + in-app split view.
 ///
@@ -41,6 +42,7 @@ enum TabKind {
   recording('録音', Icons.mic_outlined),
   analytics('分析', Icons.insights_outlined),
   problems('問題・復習', Icons.quiz_outlined),
+  workbook('問題集', Icons.menu_book_outlined),
   chatgpt('ChatGPT', Icons.chat_bubble_outline),
   graph('関数グラフ', Icons.show_chart_outlined),
   periodic('周期表', Icons.grid_view_outlined),
@@ -682,6 +684,7 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               TabKind.calendar,
               TabKind.analytics,
               TabKind.problems,
+              TabKind.workbook,
               TabKind.chatgpt,
               TabKind.tools,
               TabKind.settings,
@@ -703,6 +706,8 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
         return const AnalyticsScreen();
       case TabKind.problems:
         return const ProblemScreen();
+      case TabKind.workbook:
+        return const WorkbookScreen();
       case TabKind.chatgpt:
         return const ChatGptScreen();
       case TabKind.graph:

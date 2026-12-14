@@ -44,6 +44,7 @@ class LibraryNotifier extends Notifier<Library?> {
       dayLabels: lib.dayLabels,
       problems: lib.problems,
       problemSets: lib.problemSets,
+      workbookProgress: lib.workbookProgress,
       settings: lib.settings,
     );
     _debounce?.cancel();

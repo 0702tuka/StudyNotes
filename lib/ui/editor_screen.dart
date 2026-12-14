@@ -35,6 +35,7 @@ import '../services/pencilkit.dart';
 import 'calculator.dart';
 import 'drafting_tools.dart';
 import 'math_drill_screen.dart';
+import 'workbook_screen.dart';
 import 'math_editor.dart';
 import 'mlkit_models_screen.dart';
 import 'text_tools_dialog.dart';
@@ -6456,6 +6457,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         5 => const ExamScreen(),
         6 => const AnalyticsScreen(),
         7 => const ProblemScreen(),
+        8 => const WorkbookScreen(),
         _ => null,
       };
       if (tabScreen != null) {

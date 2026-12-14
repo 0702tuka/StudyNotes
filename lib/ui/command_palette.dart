@@ -6,6 +6,7 @@ import '../models/models.dart';
 import '../services/library_provider.dart';
 import 'theme.dart';
 import 'tools_screen.dart';
+import '../data/workbook_data.dart';
 
 /// One row in the command palette.
 class CommandItem {
@@ -79,6 +80,38 @@ List<CommandItem> buildCommandIndex(Library lib) {
         icon: Icons.quiz_outlined,
         color: subjectColor(problem.subject),
         action: 'tab:problems',
+      ),
+    );
+  }
+  items.add(
+    const CommandItem(
+      category: '問題集',
+      title: '問題集',
+      subtitle: '中1〜高3・漢検・数検・英検の単元別問題',
+      icon: Icons.menu_book_outlined,
+      action: 'tab:workbook',
+    ),
+  );
+  for (final grade in workbookGrades) {
+    items.add(
+      CommandItem(
+        category: '問題集',
+        title: '${grade.label}の問題集',
+        subtitle: grade.subjects.map((s) => s.name).join('・'),
+        icon: Icons.menu_book_outlined,
+        action: 'tab:workbook',
+      ),
+    );
+  }
+  for (final exam in workbookExams) {
+    items.add(
+      CommandItem(
+        category: '問題集',
+        title: '${exam.label}の問題集',
+        subtitle:
+            '${exam.description} ・ ${exam.levels.first.label}〜${exam.levels.last.label}',
+        icon: Icons.menu_book_outlined,
+        action: 'tab:workbook',
       ),
     );
   }

@@ -24,6 +24,7 @@ import 'settings_screen.dart';
 import 'theme.dart';
 import 'timer_screen.dart';
 import 'tools_screen.dart';
+import 'workbook_screen.dart';
 
 enum _Filter { all, recent, favorites, trash }
 
@@ -62,6 +63,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       const ExamScreen(),
       const AnalyticsScreen(),
       const ProblemScreen(),
+      const WorkbookScreen(),
       const ChatGptScreen(),
       ToolsScreen(onOpenTab: (i) => setState(() => _tab = i)),
       const SettingsScreen(),
@@ -132,6 +134,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             label: Text('問題・復習'),
                           ),
                           NavigationRailDestination(
+                            icon: Icon(Icons.menu_book_outlined),
+                            label: Text('問題集'),
+                          ),
+                          NavigationRailDestination(
                             icon: Icon(Icons.chat_bubble_outline),
                             label: Text('ChatGPT'),
                           ),
@@ -155,7 +161,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           )
         : pages[_tab];
     // Phone: five destinations only; the rest live under その他.
-    const phoneTabs = [0, 1, 5, 9];
+    const phoneTabs = [0, 1, 5, 10];
     final phoneIndex = phoneTabs.indexOf(_tab);
     return Scaffold(
       body: content,
@@ -209,8 +215,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               (4, Icons.mic_outlined, '録音'),
               (6, Icons.insights_outlined, '分析'),
               (7, Icons.quiz_outlined, '問題・復習'),
-              (8, Icons.chat_bubble_outline, 'ChatGPT'),
-              (10, Icons.settings_outlined, '設定'),
+              (8, Icons.menu_book_outlined, '問題集'),
+              (9, Icons.chat_bubble_outline, 'ChatGPT'),
+              (11, Icons.settings_outlined, '設定'),
             ])
               ListTile(
                 leading: Icon(icon),
@@ -243,9 +250,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       'calendar': 5,
       'analytics': 6,
       'problems': 7,
-      'chatgpt': 8,
-      'tools': 9,
-      'settings': 10,
+      'workbook': 8,
+      'chatgpt': 9,
+      'tools': 10,
+      'settings': 11,
     };
     final index = tabIndex[action.substring(4)];
     if (index != null) setState(() => _tab = index);
@@ -1173,7 +1181,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 const SizedBox(height: 12),
                 Text(
                   'おすすめの教科名',
-                  style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
                 const SizedBox(height: 6),
                 Wrap(

@@ -404,6 +404,13 @@ const toolCatalog = <String, List<ToolEntry>>{
       tabIndex: 7,
     ),
     ToolEntry(
+      'workbook',
+      '問題集',
+      '中1〜高3・漢検・数検・英検を学年/級と単元から解く',
+      Icons.menu_book_outlined,
+      tabIndex: 8,
+    ),
+    ToolEntry(
       'math-drill',
       '数学の類題生成',
       '学年・単元・難易度・シードを指定して演習、自動採点',

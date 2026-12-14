@@ -1969,6 +1969,7 @@ class AppSettings {
     List<CustomTheme>? customThemes,
     this.themeModePref = 'light',
     this.maskTapeDefault = false,
+    this.workbookExplain = true,
   }) : customThemes = customThemes ?? [],
        customPaperDesigns = customPaperDesigns ?? [],
        favoritePapers = favoritePapers ?? [],
@@ -2091,6 +2092,10 @@ class AppSettings {
   /// New memorization masks are drawn as masking tape when true.
   bool maskTapeDefault;
 
+  /// Workbook: show the unit explanation （要点まとめ） before questions
+  /// and explanations right after answering. Remembered across visits.
+  bool workbookExplain;
+
   /// Record a paper template as recently used (most recent first).
   void touchRecentPaper(PaperTemplate paper) {
     recentPapers.remove(paper.name);
@@ -2158,6 +2163,7 @@ class AppSettings {
     'customThemes': customThemes.map((t) => t.toJson()).toList(),
     'themeModePref': themeModePref,
     if (maskTapeDefault) 'maskTapeDefault': true,
+    'workbookExplain': workbookExplain,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -2243,6 +2249,7 @@ class AppSettings {
         j['themeModePref'] as String? ??
         ((j['darkMode'] as bool? ?? false) ? 'dark' : 'light'),
     maskTapeDefault: j['maskTapeDefault'] as bool? ?? false,
+    workbookExplain: j['workbookExplain'] as bool? ?? true,
   );
 }
 
@@ -2652,6 +2659,7 @@ class Library {
     List<DayLabel>? dayLabels,
     List<ProblemObject>? problems,
     List<ProblemSet>? problemSets,
+    Map<String, WorkbookProgress>? workbookProgress,
     AppSettings? settings,
   }) : notes = notes ?? [],
        folders = folders ?? [],
@@ -2668,6 +2676,7 @@ class Library {
        dayLabels = dayLabels ?? [],
        problems = problems ?? [],
        problemSets = problemSets ?? [],
+       workbookProgress = workbookProgress ?? {},
        settings = settings ?? AppSettings();
 
   final List<Note> notes;
@@ -2685,6 +2694,9 @@ class Library {
   final List<DayLabel> dayLabels;
   final List<ProblemObject> problems;
   final List<ProblemSet> problemSets;
+
+  /// Workbook （問題集） progress by unit id.
+  final Map<String, WorkbookProgress> workbookProgress;
   AppSettings settings;
 
   Map<String, dynamic> toJson() => {
@@ -2704,6 +2716,9 @@ class Library {
     'dayLabels': dayLabels.map((l) => l.toJson()).toList(),
     'problems': problems.map((e) => e.toJson()).toList(),
     'problemSets': problemSets.map((e) => e.toJson()).toList(),
+    'workbookProgress': {
+      for (final e in workbookProgress.entries) e.key: e.value.toJson(),
+    },
     'settings': settings.toJson(),
   };
 
@@ -2755,6 +2770,12 @@ class Library {
     problemSets: ((j['problemSets'] as List?) ?? [])
         .map((e) => ProblemSet.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList(),
+    workbookProgress: {
+      for (final e in ((j['workbookProgress'] as Map?) ?? {}).entries)
+        e.key.toString(): WorkbookProgress.fromJson(
+          Map<String, dynamic>.from(e.value as Map),
+        ),
+    },
     settings: j['settings'] is Map
         ? AppSettings.fromJson(Map<String, dynamic>.from(j['settings'] as Map))
         : AppSettings(),
@@ -3039,6 +3060,53 @@ class ProblemObject {
         .map((e) => DateTime.tryParse(e.toString()))
         .whereType<DateTime>()
         .toList(),
+  );
+}
+
+/// Progress for one workbook （問題集） unit: how many questions were
+/// answered, how many were correct, and when it was last studied.
+class WorkbookProgress {
+  WorkbookProgress({
+    this.attempts = 0,
+    this.correct = 0,
+    this.sessions = 0,
+    this.bestRate = 0,
+    this.lastAt,
+  });
+  int attempts;
+  int correct;
+  int sessions;
+
+  /// Best single-session correct rate, 0..1.
+  double bestRate;
+  DateTime? lastAt;
+
+  double get rate => attempts == 0 ? 0 : correct / attempts;
+
+  void record({required int answered, required int correctCount}) {
+    attempts += answered;
+    correct += correctCount;
+    sessions += 1;
+    if (answered > 0) {
+      final r = correctCount / answered;
+      if (r > bestRate) bestRate = r;
+    }
+    lastAt = DateTime.now();
+  }
+
+  Map<String, dynamic> toJson() => {
+    'attempts': attempts,
+    'correct': correct,
+    'sessions': sessions,
+    'bestRate': bestRate,
+    'lastAt': lastAt?.toIso8601String(),
+  };
+  factory WorkbookProgress.fromJson(Map<String, dynamic> j) => WorkbookProgress(
+    attempts: (j['attempts'] as num?)?.toInt() ?? 0,
+    correct: (j['correct'] as num?)?.toInt() ?? 0,
+    sessions: (j['sessions'] as num?)?.toInt() ?? 0,
+    bestRate: (j['bestRate'] as num?)?.toDouble() ?? 0,
+    lastAt: DateTime.tryParse(j['lastAt'] as String? ?? ''),
   );
 }
 

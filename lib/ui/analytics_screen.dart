@@ -1,11 +1,14 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
 import 'theme.dart';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
 import '../services/library_provider.dart';
+import '../data/workbook_data.dart';
 
 enum _Period { day, month, all }
 
@@ -253,6 +256,9 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
             ),
           if (names.isEmpty) const _Empty('フォルダを作ってタイマーで学習すると、ここに表示されます'),
           const SizedBox(height: 20),
+          const _Header('問題集'),
+          ..._workbookRows(lib),
+          const SizedBox(height: 20),
           const _Header('教科別 正答率'),
           ..._accuracyRows(lib.cards, (c) => c.subject),
           const SizedBox(height: 20),
@@ -284,6 +290,44 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         ],
       ),
     );
+  }
+
+  List<Widget> _workbookRows(Library lib) {
+    final index = workbookUnitIndex();
+    final entries = lib.workbookProgress.entries
+        .where((e) => e.value.attempts > 0 && index.containsKey(e.key))
+        .toList();
+    if (entries.isEmpty) {
+      return [const _Empty('問題集を解くと、単元ごとの正答率がここに表示されます')];
+    }
+    final totalAttempts = entries.fold(0, (a, e) => a + e.value.attempts);
+    final totalCorrect = entries.fold(0, (a, e) => a + e.value.correct);
+    final weak = entries.where((e) => e.value.attempts >= 5).toList()
+      ..sort((a, b) => a.value.rate.compareTo(b.value.rate));
+    return [
+      ListTile(
+        dense: true,
+        leading: const Icon(Icons.menu_book_outlined),
+        title: Text(
+          '全体: $totalAttempts問中$totalCorrect問正解'
+          '（${totalAttempts == 0 ? 0 : (totalCorrect / totalAttempts * 100).round()}%）'
+          ' ・ ${entries.length}単元',
+        ),
+      ),
+      for (final e in weak.take(5))
+        ListTile(
+          dense: true,
+          leading: CircleAvatar(
+            backgroundColor: subjectColor(index[e.key]!.subject),
+            child: Text(
+              '${(e.value.rate * 100).round()}%',
+              style: const TextStyle(color: Colors.white, fontSize: 11),
+            ),
+          ),
+          title: Text(index[e.key]!.label, maxLines: 1, overflow: .ellipsis),
+          subtitle: Text('${e.value.attempts}問中${e.value.correct}問正解'),
+        ),
+    ];
   }
 
   Widget _folderRow({
@@ -478,8 +522,6 @@ class _Empty extends StatelessWidget {
   const _Empty(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) => StudyEmptyState(
-    icon: Icons.insights_outlined,
-    title: text,
-  );
+  Widget build(BuildContext context) =>
+      StudyEmptyState(icon: Icons.insights_outlined, title: text);
 }
