@@ -39,7 +39,7 @@ void main() {
   testWidgets('home shows saved note and tabs', (tester) async {
     await tester.pumpWidget(app(const HomeScreen()));
     await tester.pump();
-    expect(find.text('数学ノート'), findsOneWidget);
+    expect(find.text('数学ノート'), findsWidgets); // recent shelf + grid
     expect(find.text('暗記カード'), findsOneWidget);
     expect(find.text('新規'), findsOneWidget);
   });
@@ -151,7 +151,10 @@ void main() {
     );
     await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.layers_clear));
+    // Stroke eraser lives in the eraser tray now.
+    await tester.tap(find.byIcon(Icons.auto_fix_off));
+    await tester.pump();
+    await tester.tap(find.text('ストローク消し'));
     await tester.pump();
     final center = tester.getCenter(find.byType(EditorScreen));
     final gesture = await tester.startGesture(
@@ -197,7 +200,10 @@ void main() {
   testWidgets('ruler toggles from the toolbar', (tester) async {
     await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.straighten));
+    // Ruler lives in the insert menu now.
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('定規を表示'));
     await tester.pump();
     // Ruler is drawn (its painter is in the tree) and can be hidden again.
     expect(
@@ -208,7 +214,9 @@ void main() {
       ),
       findsOneWidget,
     );
-    await tester.tap(find.byIcon(Icons.straighten));
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('定規を隠す'));
     await tester.pump();
     expect(
       find.byWidgetPredicate(
@@ -226,12 +234,24 @@ void main() {
   ) async {
     await tester.pumpWidget(app(EditorScreen(noteId: note.id)));
     await tester.pump();
-    await tester.tap(find.byIcon(Icons.straighten));
+    await tester.tap(find.byIcon(Icons.add_circle_outline));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('定規を表示'));
     await tester.pump();
-    final center = tester.getCenter(find.byType(EditorScreen));
+    // Locate the ruler from its painter geometry (toolbar layout changes
+    // must not break this test).
+    final rulerPaint = find.byWidgetPredicate(
+      (w) =>
+          w is CustomPaint &&
+          w.painter.runtimeType.toString() == 'RulerPainter',
+    );
+    final dynamic geometry =
+        (rulerPaint.evaluate().single.widget as CustomPaint).painter;
+    final origin = tester.getTopLeft(rulerPaint);
+    final center = origin + (geometry.geometry.center as Offset);
     // Start on the ruler body (its center): no stroke is created.
     var gesture = await tester.startGesture(
-      center + const Offset(0, 24),
+      center + const Offset(0, 10),
       kind: PointerDeviceKind.mouse,
     );
     await gesture.moveBy(const Offset(80, 0));
@@ -240,7 +260,7 @@ void main() {
     expect(note.pages.single.strokes, isEmpty);
     // Start near the top edge: snapped straight line is created.
     gesture = await tester.startGesture(
-      center + const Offset(-80, -4),
+      center + const Offset(-80, -32),
       kind: PointerDeviceKind.mouse,
     );
     await gesture.moveBy(const Offset(160, 12));

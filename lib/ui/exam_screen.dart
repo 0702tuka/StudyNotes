@@ -42,7 +42,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     final lib = ref.watch(libraryProvider);
     if (lib == null) return const Center(child: CircularProgressIndicator());
     final exams = [...lib.exams]..sort((a, b) => a.date.compareTo(b.date));
-    final preset = themeById(lib.settings.themeId);
+    final preset = resolveTheme(lib.settings);
     final dayExams = exams.where((e) => sameDay(e.date, _selected)).toList();
     final dayTasks = lib.tasks
         .where((t) => t.date != null && sameDay(t.date!, _selected))
@@ -385,7 +385,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                       height: 7,
                       margin: const EdgeInsets.symmetric(horizontal: 1),
                       decoration: BoxDecoration(
-                        color: Color(subjectColors[e.subject] ?? 0xFF8A93A6),
+                        color: subjectColor(e.subject),
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -395,11 +395,9 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
                       height: 7,
                       margin: const EdgeInsets.symmetric(horizontal: 1),
                       decoration: BoxDecoration(
-                        color: Color(
-                          e.colorValue ??
-                              subjectColors[e.subject] ??
-                              0xFF8A93A6,
-                        ),
+                        color: e.colorValue != null
+                            ? Color(e.colorValue!)
+                            : subjectColor(e.subject),
                         shape: BoxShape.circle,
                       ),
                     ),
@@ -465,7 +463,7 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     StudyTheme preset,
   ) {
     final days = exam.daysLeft;
-    final color = Color(subjectColors[exam.subject] ?? preset.seed.toARGB32());
+    final color = subjectColor(exam.subject);
     final label = days < 0
         ? '終了'
         : days == 0
@@ -924,9 +922,9 @@ class _ExamScreenState extends ConsumerState<ExamScreen> {
     Library lib,
     ScheduleEvent event,
   ) {
-    final color = Color(
-      event.colorValue ?? subjectColors[event.subject] ?? 0xFF8A93A6,
-    );
+    final color = event.colorValue != null
+        ? Color(event.colorValue!)
+        : subjectColor(event.subject);
     final subtitle = [
       event.timeLabel,
       event.subject,

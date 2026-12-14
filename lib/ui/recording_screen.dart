@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'theme.dart';
 import 'dart:io';
 
 import 'package:audioplayers/audioplayers.dart';
@@ -500,11 +501,10 @@ class _RecordingScreenState extends ConsumerState<RecordingScreen> {
           if (lib.recordings.isNotEmpty) _searchField(),
           Expanded(
             child: lib.recordings.isEmpty
-                ? const Center(
-                    child: Text(
-                      '録音はまだありません',
-                      style: TextStyle(color: Colors.grey),
-                    ),
+                ? const StudyEmptyState(
+                    icon: Icons.mic_outlined,
+                    title: '録音はまだありません',
+                    message: '上のボタンから録音を開始できます',
                   )
                 : filtered.isEmpty
                 ? Center(

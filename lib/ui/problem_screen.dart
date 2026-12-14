@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'theme.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -145,11 +146,10 @@ class _ProblemScreenState extends ConsumerState<ProblemScreen> {
           ),
           Expanded(
             child: list.isEmpty
-                ? const Center(
-                    child: Text(
-                      '問題がまだありません。\nノート画面のメニューから切り抜いて登録するか、\n右下のボタンで登録してください。',
-                      textAlign: TextAlign.center,
-                    ),
+                ? const StudyEmptyState(
+                    icon: Icons.quiz_outlined,
+                    title: '問題がまだありません',
+                    message: 'ノート画面のメニューから切り抜いて登録するか、右下のボタンで登録してください',
                   )
                 : ListView.builder(
                     padding: const EdgeInsets.fromLTRB(16, 8, 16, 90),

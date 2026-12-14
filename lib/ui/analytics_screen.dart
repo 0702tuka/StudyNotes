@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'theme.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/models.dart';
@@ -40,9 +41,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     for (final f in lib.folders) {
       if (f.name == name) return Color(f.colorValue);
     }
-    final subject = subjectColors[name];
-    if (subject != null) return Color(subject);
-    return Color(_palette[index % _palette.length]);
+    return subjectColor(name);
   }
 
   bool _inPeriod(DateTime t, DateTime now) => switch (_period) {
@@ -268,9 +267,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
               ListTile(
                 dense: true,
                 leading: CircleAvatar(
-                  backgroundColor: Color(
-                    subjectColors[c.subject] ?? 0xFF8A93A6,
-                  ),
+                  backgroundColor: subjectColor(c.subject),
                   child: Text(
                     '${c.wrongCount}',
                     style: const TextStyle(color: Colors.white, fontSize: 13),
@@ -403,7 +400,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                 child: LinearProgressIndicator(
                   value: correct[k]! / total[k]!,
                   minHeight: 12,
-                  color: Color(subjectColors[k] ?? 0xFF8A93A6),
+                  color: subjectColor(k),
                   backgroundColor: Colors.grey.shade200,
                 ),
               ),
@@ -481,6 +478,8 @@ class _Empty extends StatelessWidget {
   const _Empty(this.text);
   final String text;
   @override
-  Widget build(BuildContext context) =>
-      Text(text, style: const TextStyle(color: Colors.grey));
+  Widget build(BuildContext context) => StudyEmptyState(
+    icon: Icons.insights_outlined,
+    title: text,
+  );
 }

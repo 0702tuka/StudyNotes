@@ -9,6 +9,7 @@ import '../services/library_provider.dart';
 import 'alarm_screen.dart';
 import 'analytics_screen.dart';
 import 'chatgpt_screen.dart';
+import 'command_palette.dart';
 import 'editor_screen.dart';
 import 'exam_screen.dart';
 import 'flashcards_screen.dart';
@@ -428,13 +429,36 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
       _tabSearchDialog();
       return KeyEventResult.handled;
     }
+    if (ctrl && key == LogicalKeyboardKey.keyK) {
+      _commandPalette();
+      return KeyEventResult.handled;
+    }
     return KeyEventResult.ignored;
+  }
+
+  /// Ctrl/Cmd+K command search across notes/cards/tools/settings.
+  void _commandPalette() {
+    showCommandPalette(context, onAction: _commandAction);
+  }
+
+  void _commandAction(String action) {
+    if (action.startsWith('note:')) {
+      _openNote(_activePane, action.substring(5));
+      return;
+    }
+    if (action.startsWith('tab:')) {
+      final kind = TabKind.values
+          .where((k) => k.name == action.substring(4))
+          .firstOrNull;
+      if (kind != null) _openTab(_activePane, WorkspaceTab(kind: kind));
+    }
   }
 
   Widget _workspaceBar(Library lib) {
     final compact = MediaQuery.sizeOf(context).width < 600;
     return Material(
-      elevation: 1,
+      elevation: 0,
+      color: Theme.of(context).cardTheme.color,
       child: SizedBox(
         height: 44,
         child: Row(
@@ -449,6 +473,11 @@ class _WorkspaceScreenState extends ConsumerState<WorkspaceScreen> {
               ),
             ],
             const Spacer(),
+            IconButton(
+              tooltip: 'コマンド検索 (Ctrl+K)',
+              icon: const Icon(Icons.search),
+              onPressed: _commandPalette,
+            ),
             IconButton(
               tooltip: 'タブ一覧・検索',
               icon: const Icon(Icons.list_alt_outlined),

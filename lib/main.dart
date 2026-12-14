@@ -33,25 +33,33 @@ class _StudyNotesAppState extends ConsumerState<StudyNotesApp> {
     if (settings != null) {
       _unlocked ??= !(settings.lockEnabled && settings.lockPinHash.isNotEmpty);
     }
-    final dark = settings?.darkMode ?? false;
-    final preset = themeById(settings?.themeId);
+    final theme = resolveTheme(settings);
+    final mode = themeModeFor(resolveBrightnessPref(settings, theme));
     return MaterialApp(
       navigatorKey: _navigatorKey,
       title: 'StudyNotes',
       debugShowCheckedModeBanner: false,
       theme: buildStudyTheme(
-        preset,
+        theme,
         dark: false,
         customTextColor: settings?.customTextColor,
         customBgColor: settings?.customBgColor,
       ),
       darkTheme: buildStudyTheme(
-        preset,
+        theme,
         dark: true,
         customTextColor: settings?.customTextColor,
         customBgColor: settings?.customBgColor,
       ),
-      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      themeMode: mode,
+      builder: (context, child) => DeskBackground(
+        theme: theme,
+        imagePath: theme.bgPattern == 'image'
+            ? theme.bgImagePath
+            : settings?.bgImagePath,
+        imageOpacity: settings?.bgOpacity ?? 0.35,
+        child: child ?? const SizedBox.shrink(),
+      ),
       home: AlarmWatcher(
         navigatorKey: _navigatorKey,
         child: _unlocked == false

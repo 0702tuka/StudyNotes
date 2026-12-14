@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/models.dart';
@@ -53,8 +54,12 @@ class Storage {
 
   /// Saves are serialized so rapid autosaves cannot interleave.
   Future<void> save(Library library) {
-    final snapshot = jsonEncode(library.toJson());
+    // Snapshot the map now (so later edits cannot leak into this save),
+    // but run the expensive JSON encoding on a background isolate so a
+    // large library never janks the editor while writing.
+    final map = library.toJson();
     _saveChain = _saveChain.then((_) async {
+      final snapshot = await compute(jsonEncode, map);
       final file = await _libraryFile();
       final tmp = File('${file.path}.tmp');
       await tmp.writeAsString(snapshot, flush: true);

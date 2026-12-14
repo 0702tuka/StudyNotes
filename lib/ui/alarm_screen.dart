@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'theme.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -168,13 +169,10 @@ class _AlarmScreenState extends ConsumerState<AlarmScreen> {
               ),
             ),
           if (alarms.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
-              child: Text(
-                'アラームがまだありません\n「アラームを追加」から勉強開始の時刻などを設定しましょう',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
-              ),
+            const StudyEmptyState(
+              icon: Icons.alarm_outlined,
+              title: 'アラームがまだありません',
+              message: '「アラームを追加」から勉強開始の時刻などを設定しましょう',
             ),
           for (final alarm in alarms) _alarmCard(context, alarm, now),
         ],

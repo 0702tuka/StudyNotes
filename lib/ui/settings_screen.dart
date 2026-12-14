@@ -19,6 +19,7 @@ import 'lock_screen.dart';
 import 'mlkit_models_screen.dart';
 import 'color_palette.dart';
 import 'theme.dart';
+import 'theme_maker_screen.dart';
 
 class SettingsScreen extends ConsumerWidget {
   const SettingsScreen({super.key});
@@ -51,40 +52,62 @@ class SettingsScreen extends ConsumerWidget {
               runSpacing: 12,
               children: [
                 for (final t in studyThemes)
-                  GestureDetector(
+                  _ThemeSwatch(
+                    theme: t,
+                    selected: s.themeId == t.id,
                     onTap: () => update(() => s.themeId = t.id),
-                    child: Column(
-                      children: [
-                        Container(
-                          width: 64,
-                          height: 64,
-                          decoration: BoxDecoration(
-                            gradient: t.linearGradient,
-                            borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: s.themeId == t.id
-                                  ? t.seed
-                                  : Colors.transparent,
-                              width: 3,
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: t.seed.withValues(alpha: 0.35),
-                                blurRadius: 10,
-                                offset: const Offset(0, 4),
-                              ),
-                            ],
-                          ),
-                          child: s.themeId == t.id
-                              ? const Icon(Icons.check, color: Colors.white)
-                              : null,
-                        ),
-                        const SizedBox(height: 6),
-                        Text(t.name, style: const TextStyle(fontSize: 12)),
-                      ],
-                    ),
                   ),
               ],
+            ),
+          ),
+          if (s.customThemes.isNotEmpty) ...[
+            const _Header('マイテーマ'),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              child: Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                children: [
+                  for (final c in s.customThemes)
+                    _ThemeSwatch(
+                      theme: StudyTheme.fromCustom(c),
+                      selected: s.themeId == 'custom:${c.id}',
+                      onTap: () => update(() => s.themeId = 'custom:${c.id}'),
+                      onLongPress: () => _customThemeMenu(context, ref, c),
+                    ),
+                ],
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 0, 16, 4),
+              child: Text('長押しで編集・複製・削除', style: TextStyle(fontSize: 12)),
+            ),
+          ],
+          ListTile(
+            leading: const Icon(Icons.palette_outlined),
+            title: const Text('テーマを作る'),
+            subtitle: const Text('ベースカラー・雰囲気・背景・角丸を自由に'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const ThemeMakerScreen()),
+            ),
+          ),
+          ListTile(
+            leading: const Icon(Icons.brightness_6_outlined),
+            title: const Text('明るさ'),
+            subtitle: const Text('マイテーマ使用中はテーマ側の設定が優先されます'),
+            trailing: SegmentedButton<String>(
+              segments: const [
+                ButtonSegment(value: 'light', label: Text('ライト')),
+                ButtonSegment(value: 'dark', label: Text('ダーク')),
+                ButtonSegment(value: 'auto', label: Text('自動')),
+              ],
+              selected: {s.themeModePref},
+              onSelectionChanged: (v) => update(() {
+                s.themeModePref = v.first;
+                s.darkMode = v.first == 'dark';
+              }),
             ),
           ),
           const _Header('文字・背景の色'),
@@ -266,8 +289,18 @@ class SettingsScreen extends ConsumerWidget {
           const _Header('表示・入力'),
           SwitchListTile(
             title: const Text('ダークモード'),
-            value: s.darkMode,
-            onChanged: (v) => update(() => s.darkMode = v),
+            subtitle: const Text('明るさ「自動」のときは端末の設定に従います'),
+            value: s.themeModePref == 'dark',
+            onChanged: (v) => update(() {
+              s.darkMode = v;
+              s.themeModePref = v ? 'dark' : 'light';
+            }),
+          ),
+          SwitchListTile(
+            title: const Text('暗記マーカーをマスキングテープにする'),
+            subtitle: const Text('新しく貼るマーカーが半透明テープ風になります'),
+            value: s.maskTapeDefault,
+            onChanged: (v) => update(() => s.maskTapeDefault = v),
           ),
           SwitchListTile(
             title: const Text('指で描く'),
@@ -307,11 +340,11 @@ class SettingsScreen extends ConsumerWidget {
             onTap: () => _addCustomTemplate(context, ref),
           ),
           if (lib.templates.isEmpty)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 4, 16, 8),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
               child: Text(
                 'まだ登録されていません。プリントや方眼用紙の画像・PDFを登録すると、新規ノートの用紙に使えます。',
-                style: TextStyle(color: Colors.grey, fontSize: 13),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
               ),
             ),
           for (final template in lib.templates)
@@ -636,12 +669,12 @@ class SettingsScreen extends ConsumerWidget {
             title: const Text('StudyNotes について'),
             subtitle: const Text('オフラインで使える総合学習ノート。データは端末内に保存され、無断で外部送信されません。'),
           ),
-          const Padding(
-            padding: EdgeInsets.all(16),
+          Padding(
+            padding: const EdgeInsets.all(16),
             child: Text(
               'Phase 1: 手書き・ノート管理・PDF余白追加・暗記カード・赤シート・学習タイマー\n'
               'ChatGPTはタブから開けます（自分のアカウントでログインして使います）',
-              style: TextStyle(color: Colors.grey, fontSize: 13),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
             ),
           ),
         ],
@@ -677,7 +710,7 @@ class SettingsScreen extends ConsumerWidget {
           children: [
             Text(
               isPdf ? 'PDFの1ページ目が用紙の背景になります。' : 'この画像が用紙の背景になります。',
-              style: const TextStyle(fontSize: 13, color: Colors.grey),
+              style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -809,9 +842,9 @@ class SettingsScreen extends ConsumerWidget {
               decoration: const InputDecoration(labelText: 'anonキー'),
             ),
             const SizedBox(height: 8),
-            const Text(
+            Text(
               '自分のSupabaseプロジェクトの値を使ってください。端末内だけに保存されます。',
-              style: TextStyle(fontSize: 12, color: Colors.grey),
+              style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
             ),
           ],
         ),
@@ -1071,3 +1104,119 @@ class _Header extends StatelessWidget {
 
 // Kept for future backup-import support.
 bool isBackupFile(File f) => f.path.endsWith('.json');
+
+/// One dress-up theme swatch (preset or custom) in Settings.
+class _ThemeSwatch extends StatelessWidget {
+  const _ThemeSwatch({
+    required this.theme,
+    required this.selected,
+    required this.onTap,
+    this.onLongPress,
+  });
+
+  final StudyTheme theme;
+  final bool selected;
+  final VoidCallback onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: SizedBox(
+        width: 72,
+        child: Column(
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                gradient: theme.linearGradient,
+                borderRadius: BorderRadius.circular(
+                  StudyTokens.forTheme(theme).cardRadius,
+                ),
+                border: Border.all(
+                  color: selected ? theme.accent : Colors.transparent,
+                  width: 3,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: theme.accent.withValues(alpha: 0.30),
+                    blurRadius: 10,
+                    offset: const Offset(0, 4),
+                  ),
+                ],
+              ),
+              child: selected
+                  ? const Icon(Icons.check, color: Colors.white)
+                  : null,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              theme.name,
+              style: const TextStyle(fontSize: 12),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+Future<void> _customThemeMenu(
+  BuildContext context,
+  WidgetRef ref,
+  CustomTheme theme,
+) async {
+  final action = await showModalBottomSheet<String>(
+    context: context,
+    builder: (ctx) => SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ListTile(
+            leading: const Icon(Icons.edit_outlined),
+            title: const Text('編集'),
+            onTap: () => Navigator.pop(ctx, 'edit'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.copy_outlined),
+            title: const Text('複製'),
+            onTap: () => Navigator.pop(ctx, 'duplicate'),
+          ),
+          ListTile(
+            leading: const Icon(Icons.delete_outline),
+            title: const Text('削除'),
+            onTap: () => Navigator.pop(ctx, 'delete'),
+          ),
+        ],
+      ),
+    ),
+  );
+  if (!context.mounted || action == null) return;
+  final notifier = ref.read(libraryProvider.notifier);
+  switch (action) {
+    case 'edit':
+      await Navigator.push(
+        context,
+        MaterialPageRoute(builder: (_) => ThemeMakerScreen(existing: theme)),
+      );
+    case 'duplicate':
+      notifier.mutate((lib) {
+        lib.settings.customThemes.add(
+          theme.copy(id: newId(), name: '${theme.name} のコピー'),
+        );
+      });
+    case 'delete':
+      notifier.mutate((lib) {
+        lib.settings.customThemes.removeWhere((t) => t.id == theme.id);
+        if (lib.settings.themeId == 'custom:${theme.id}') {
+          lib.settings.themeId = 'soda';
+        }
+      });
+  }
+}

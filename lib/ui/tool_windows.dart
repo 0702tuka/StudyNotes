@@ -243,7 +243,11 @@ class _ToolWindow extends StatelessWidget {
       rect: rect,
       child: Offstage(
         offstage: entry.minimized,
-        child: Listener(
+        // Minimized windows keep state but stop ticker-driven work
+        // (animations, metronome/solar timers, repaints).
+        child: TickerMode(
+          enabled: !entry.minimized,
+          child: Listener(
           onPointerDown: (_) => controller.bringToFront(entry.id),
           child: Material(
             elevation: 14,
@@ -361,6 +365,7 @@ class _ToolWindow extends StatelessWidget {
               ],
             ),
           ),
+        ),
         ),
       ),
     );

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -10,6 +11,7 @@ import 'cover_design.dart';
 import 'editor_screen.dart';
 import 'paper_painter.dart';
 import 'paper_picker.dart';
+import 'theme.dart';
 
 /// Full-screen new-note creation (Goodnotes/CollaNote style):
 /// cover + paper previews, cover designs, paper templates by category.
@@ -52,6 +54,11 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
   String? _folderId;
   String _coverStyle = 'pop';
   int _coverColor = 0xFF2E9BE6;
+  final _coverText = TextEditingController();
+  String? _coverSticker;
+  String? _coverImagePath;
+  int? _coverTapeColor;
+  bool _coverTouched = false;
   _PaperChoice _paperChoice = const _PaperChoice(
     PaperTemplate.lined,
     _white,
@@ -71,6 +78,7 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
   @override
   void dispose() {
     _title.dispose();
+    _coverText.dispose();
     super.dispose();
   }
 
@@ -91,6 +99,10 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
       subject: folder?.name ?? 'その他',
       colorValue: _coverColor,
       coverStyle: _coverStyle,
+      coverText: _coverText.text.trim(),
+      coverSticker: _coverSticker,
+      coverImagePath: _coverImagePath,
+      coverTapeColor: _coverTapeColor,
       folderId: _folderId,
       pages: [
         NotePage(
@@ -327,7 +339,17 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                           ),
                         ),
                     ],
-                    onChanged: (v) => setState(() => _folderId = v),
+                    onChanged: (v) => setState(() {
+                      _folderId = v;
+                      if (!_coverTouched) {
+                        final folder = lib.folders
+                            .where((f) => f.id == v)
+                            .firstOrNull;
+                        _coverColor = folder != null
+                            ? folder.colorValue
+                            : subjectColor('その他').toARGB32();
+                      }
+                    }),
                   ),
                 ],
               ),
@@ -352,11 +374,11 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
             onSelectionChanged: (v) => setState(() => _infinite = v.first),
           ),
           if (_infinite)
-            const Padding(
-              padding: EdgeInsets.only(top: 6),
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
               child: Text(
                 '上下左右に自由に書けます。背景は方眼・ドット等から選べます。',
-                style: TextStyle(color: Colors.grey, fontSize: 12),
+                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
               ),
             ),
           // Cover + paper previews
@@ -366,7 +388,7 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
               Expanded(
                 child: Column(
                   children: [
-                    const Text('表紙', style: TextStyle(color: Colors.grey)),
+                    Text('表紙', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                     const SizedBox(height: 8),
                     Container(
                       width: 137,
@@ -386,6 +408,11 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                         child: CoverDesign(
                           style: _coverStyle,
                           colorValue: _coverColor,
+                          text: _coverText.text,
+                          sticker: _coverSticker,
+                          imagePath: _coverImagePath,
+                          tapeColor: _coverTapeColor,
+                          customStamps: lib.settings.customStamps,
                         ),
                       ),
                     ),
@@ -401,7 +428,7 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
               Expanded(
                 child: Column(
                   children: [
-                    const Text('用紙', style: TextStyle(color: Colors.grey)),
+                    Text('用紙', style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant)),
                     const SizedBox(height: 8),
                     if (_customTemplate != null)
                       _customTemplatePreview(_customTemplate!, width: 137)
@@ -486,7 +513,12 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                     title: '表紙の色',
                     current: _coverColor,
                   );
-                  if (picked != null) setState(() => _coverColor = picked);
+                  if (picked != null) {
+                    setState(() {
+                      _coverColor = picked;
+                      _coverTouched = true;
+                    });
+                  }
                 },
               ),
             ],
@@ -502,7 +534,11 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
                     padding: const EdgeInsets.only(right: 14),
                     child: InkWell(
                       borderRadius: BorderRadius.circular(12),
-                      onTap: () => setState(() => _coverStyle = id),
+                      onTap: () => setState(() {
+                        _coverStyle = id;
+                        _coverTouched = true;
+                        _coverImagePath = null;
+                      }),
                       child: Column(
                         children: [
                           Container(
@@ -556,6 +592,140 @@ class _NewNoteScreenState extends ConsumerState<NewNoteScreen> {
             ),
           ),
           const SizedBox(height: 8),
+          // Cover maker extras: text / sticker / tape / photo / auto.
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  final folder = lib.folders
+                      .where((f) => f.id == _folderId)
+                      .firstOrNull;
+                  _coverColor = folder != null
+                      ? folder.colorValue
+                      : subjectColor('その他').toARGB32();
+                  _coverStyle = 'pop';
+                  _coverImagePath = null;
+                }),
+                icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+                label: const Text('教科で自動'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => setState(() {
+                  _coverColor = resolveTheme(lib.settings).accent.toARGB32();
+                  _coverStyle = 'gradient';
+                  _coverImagePath = null;
+                  _coverTouched = true;
+                }),
+                icon: const Icon(Icons.palette_outlined, size: 18),
+                label: const Text('テーマカラー'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  final files = await FilePicker.pickFiles(
+                    type: FileType.image,
+                  );
+                  if (files.isEmpty || files.first.path == null) return;
+                  final dest = await ref
+                      .read(storageProvider)
+                      .importFile(files.first.path!, 'covers');
+                  setState(() {
+                    _coverImagePath = dest;
+                    _coverTouched = true;
+                  });
+                },
+                icon: const Icon(Icons.photo_outlined, size: 18),
+                label: const Text('写真を表紙に'),
+              ),
+              if (_coverImagePath != null)
+                OutlinedButton.icon(
+                  onPressed: () => setState(() => _coverImagePath = null),
+                  icon: const Icon(Icons.hide_image_outlined, size: 18),
+                  label: const Text('写真を外す'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _coverText,
+            decoration: const InputDecoration(
+              labelText: '表紙の文字',
+              hintText: '例：期末テスト対策、Unit 3',
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'ステッカー',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('なし'),
+                selected: _coverSticker == null,
+                onSelected: (_) => setState(() => _coverSticker = null),
+              ),
+              for (final (id, name) in coverStickers)
+                ChoiceChip(
+                  avatar: CoverSticker(
+                    sticker: id,
+                    color: Color(_coverColor),
+                    size: 20,
+                  ),
+                  label: Text(name),
+                  selected: _coverSticker == id,
+                  onSelected: (_) => setState(() => _coverSticker = id),
+                ),
+              for (final stamp in lib.settings.customStamps)
+                ChoiceChip(
+                  avatar: CoverSticker(
+                    sticker: 'custom:${stamp.id}',
+                    color: Color(_coverColor),
+                    size: 20,
+                    customStamps: lib.settings.customStamps,
+                  ),
+                  label: Text(stamp.name),
+                  selected: _coverSticker == 'custom:${stamp.id}',
+                  onSelected: (_) =>
+                      setState(() => _coverSticker = 'custom:${stamp.id}'),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          const Text(
+            'マスキングテープ',
+            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              ChoiceChip(
+                label: const Text('なし'),
+                selected: _coverTapeColor == null,
+                onSelected: (_) => setState(() => _coverTapeColor = null),
+              ),
+              for (final c in const [
+                0xFFF49AC1,
+                0xFF62B6E8,
+                0xFFF2C94C,
+                0xFF8BC48A,
+                0xFFB39DDB,
+              ])
+                ChoiceChip(
+                  avatar: MaskingTape(color: Color(c), width: 34, height: 14),
+                  label: const Text(''),
+                  selected: _coverTapeColor == c,
+                  onSelected: (_) => setState(() => _coverTapeColor = c),
+                ),
+            ],
+          ),
           // Paper color variants
           const SizedBox(height: 18),
           const Text(

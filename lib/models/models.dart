@@ -251,7 +251,23 @@ class Stroke {
   bool locked;
   String? groupId;
 
+  // Cached bounds: repaint/culling asks for bounds several times per
+  // stroke per frame, and recomputing over every point was a measurable
+  // cost on dense pages. Validated by point count + endpoint identity,
+  // which catches appends and in-place shifts (they replace endpoints).
+  ({double left, double top, double right, double bottom})? _boundsCache;
+  int _boundsLen = -1;
+  InkPoint? _boundsFirst;
+  InkPoint? _boundsLast;
+
   ({double left, double top, double right, double bottom}) get bounds {
+    final cached = _boundsCache;
+    if (cached != null &&
+        _boundsLen == points.length &&
+        identical(_boundsFirst, points.isEmpty ? null : points.first) &&
+        identical(_boundsLast, points.isEmpty ? null : points.last)) {
+      return cached;
+    }
     var l = double.infinity, t = double.infinity;
     var r = -double.infinity, b = -double.infinity;
     for (final p in points) {
@@ -260,8 +276,14 @@ class Stroke {
       r = math.max(r, p.x);
       b = math.max(b, p.y);
     }
-    if (points.isEmpty) return (left: 0, top: 0, right: 0, bottom: 0);
-    return (left: l, top: t, right: r, bottom: b);
+    final result = points.isEmpty
+        ? (left: 0.0, top: 0.0, right: 0.0, bottom: 0.0)
+        : (left: l, top: t, right: r, bottom: b);
+    _boundsCache = result;
+    _boundsLen = points.length;
+    _boundsFirst = points.isEmpty ? null : points.first;
+    _boundsLast = points.isEmpty ? null : points.last;
+    return result;
   }
 
   /// Distance from [p] to the nearest segment of this stroke.
@@ -548,10 +570,14 @@ class MaskRect {
     this.layerId,
     this.locked = false,
     this.groupId,
+    this.tape = false,
   }) : id = id ?? newId();
   final String id;
   double x, y, width, height;
   int colorValue;
+
+  /// Drawn as a translucent masking-tape strip instead of a solid mask.
+  bool tape;
   String? layerId;
   bool locked;
   String? groupId;
@@ -565,6 +591,7 @@ class MaskRect {
     if (layerId != null) 'layer': layerId,
     if (locked) 'locked': true,
     if (groupId != null) 'group': groupId,
+    if (tape) 'tape': true,
   };
   factory MaskRect.fromJson(Map<String, dynamic> j) => MaskRect(
     id: j['id'] as String?,
@@ -576,6 +603,7 @@ class MaskRect {
     layerId: j['layer'] as String?,
     locked: j['locked'] as bool? ?? false,
     groupId: j['group'] as String?,
+    tape: j['tape'] as bool? ?? false,
   );
 }
 
@@ -1527,6 +1555,10 @@ class Note {
     this.sourcePdfName,
     this.locked = false,
     this.coverStyle = 'pop',
+    this.coverText = '',
+    this.coverSticker,
+    this.coverImagePath,
+    this.coverTapeColor,
     this.defaultPaperSettings,
     this.kind = 'page',
     List<CanvasBookmark>? canvasBookmarks,
@@ -1554,6 +1586,15 @@ class Note {
 
   /// Cover design preset id (pop/solid/gradient/dots/stripes/check).
   String coverStyle;
+
+  /// Cover maker extras (all optional, added 2026-12 design refresh):
+  /// free text printed on the cover, a sticker id ('star', 'heart',
+  /// 'sticky', 'tape', 'speech', 'check', 'arrow', or 'custom:<stampId>'
+  /// for a handwriting stamp), a photo path, and a masking-tape color.
+  String coverText;
+  String? coverSticker;
+  String? coverImagePath;
+  int? coverTapeColor;
 
   /// Paper used for newly added pages (null = copy previous page).
   PaperSettings? defaultPaperSettings;
@@ -1600,6 +1641,10 @@ class Note {
     if (sourcePdfName != null) 'sourcePdfName': sourcePdfName,
     'locked': locked,
     'coverStyle': coverStyle,
+    if (coverText.isNotEmpty) 'coverText': coverText,
+    if (coverSticker != null) 'coverSticker': coverSticker,
+    if (coverImagePath != null) 'coverImage': coverImagePath,
+    if (coverTapeColor != null) 'coverTape': coverTapeColor,
     if (defaultPaperSettings != null)
       'defaultPaper': defaultPaperSettings!.toJson(),
     if (kind != 'page') 'kind': kind,
@@ -1625,6 +1670,10 @@ class Note {
     sourcePdfName: j['sourcePdfName'] as String?,
     locked: j['locked'] as bool? ?? false,
     coverStyle: j['coverStyle'] as String? ?? 'pop',
+    coverText: j['coverText'] as String? ?? '',
+    coverSticker: j['coverSticker'] as String?,
+    coverImagePath: j['coverImage'] as String?,
+    coverTapeColor: (j['coverTape'] as num?)?.toInt(),
     defaultPaperSettings: j['defaultPaper'] is Map
         ? PaperSettings.fromJson(
             Map<String, dynamic>.from(j['defaultPaper'] as Map),
@@ -1917,7 +1966,11 @@ class AppSettings {
     this.beautifySpacing = 1.0,
     this.beautifyLinePitch = 1.0,
     this.inkLanguageTag = 'ja',
-  }) : customPaperDesigns = customPaperDesigns ?? [],
+    List<CustomTheme>? customThemes,
+    this.themeModePref = 'light',
+    this.maskTapeDefault = false,
+  }) : customThemes = customThemes ?? [],
+       customPaperDesigns = customPaperDesigns ?? [],
        favoritePapers = favoritePapers ?? [],
        recentPapers = recentPapers ?? [],
        savedPapers = savedPapers ?? [],
@@ -2027,6 +2080,17 @@ class AppSettings {
   /// Last handwriting-recognition language ('ja' / 'en-US' / 'digits').
   String inkLanguageTag;
 
+  /// User-made themes from the theme maker (テーマを作る). Selected via
+  /// [themeId] = 'custom:<id>'; presets keep their plain ids.
+  List<CustomTheme> customThemes;
+
+  /// 'light' / 'dark' / 'auto'. [darkMode] is kept in sync for older
+  /// saves and code paths.
+  String themeModePref;
+
+  /// New memorization masks are drawn as masking tape when true.
+  bool maskTapeDefault;
+
   /// Record a paper template as recently used (most recent first).
   void touchRecentPaper(PaperTemplate paper) {
     recentPapers.remove(paper.name);
@@ -2091,6 +2155,9 @@ class AppSettings {
     'beautifySpacing': beautifySpacing,
     'beautifyLinePitch': beautifyLinePitch,
     'inkLanguageTag': inkLanguageTag,
+    'customThemes': customThemes.map((t) => t.toJson()).toList(),
+    'themeModePref': themeModePref,
+    if (maskTapeDefault) 'maskTapeDefault': true,
   };
   factory AppSettings.fromJson(Map<String, dynamic> j) => AppSettings(
     darkMode: j['darkMode'] as bool? ?? false,
@@ -2169,6 +2236,93 @@ class AppSettings {
     beautifyLinePitch: ((j['beautifyLinePitch'] as num?)?.toDouble() ?? 1.0)
         .clamp(0.5, 3.0),
     inkLanguageTag: j['inkLanguageTag'] as String? ?? 'ja',
+    customThemes: ((j['customThemes'] as List?) ?? [])
+        .map((e) => CustomTheme.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList(),
+    themeModePref:
+        j['themeModePref'] as String? ??
+        ((j['darkMode'] as bool? ?? false) ? 'dark' : 'light'),
+    maskTapeDefault: j['maskTapeDefault'] as bool? ?? false,
+  );
+}
+
+/// A user-made dress-up theme (テーマを作る). Stored in [AppSettings];
+/// the effective Material theme is derived from [seedColor] with pastel
+/// adjustments in ui/theme.dart. All fields have defaults so imported
+/// JSON from older/newer versions still loads.
+class CustomTheme {
+  CustomTheme({
+    String? id,
+    this.name = 'マイテーマ',
+    this.seedColor = 0xFFF49AC1,
+    this.mood = 'fluffy',
+    this.brightnessPref = 'light',
+    this.gradientStrength = 0.6,
+    this.bgPattern = 'gradient',
+    this.bgImagePath,
+    this.cornerStyle = 'round',
+  }) : id = id ?? newId();
+
+  final String id;
+  String name;
+
+  /// Base color (ARGB) picked by the user; pastel-adjusted at build time.
+  int seedColor;
+
+  /// fluffy（ふんわり）/ fresh（さわやか）/ stylish（おしゃれ）/
+  /// solid（しっかり）/ mono（モノトーン）.
+  String mood;
+
+  /// light / dark / auto.
+  String brightnessPref;
+
+  /// 0 = flat, 1 = strong gradient.
+  double gradientStrength;
+
+  /// solid / gradient / dots / grid / image.
+  String bgPattern;
+  String? bgImagePath;
+
+  /// round（丸い）/ standard（標準）/ sharp（シャープ）.
+  String cornerStyle;
+
+  CustomTheme copy({String? id, String? name}) => CustomTheme(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    seedColor: seedColor,
+    mood: mood,
+    brightnessPref: brightnessPref,
+    gradientStrength: gradientStrength,
+    bgPattern: bgPattern,
+    bgImagePath: bgImagePath,
+    cornerStyle: cornerStyle,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'seed': seedColor,
+    'mood': mood,
+    'brightness': brightnessPref,
+    'gradient': gradientStrength,
+    'bg': bgPattern,
+    if (bgImagePath != null) 'bgImage': bgImagePath,
+    'corner': cornerStyle,
+  };
+
+  factory CustomTheme.fromJson(Map<String, dynamic> j) => CustomTheme(
+    id: j['id'] as String?,
+    name: j['name'] as String? ?? 'マイテーマ',
+    seedColor: (j['seed'] as num?)?.toInt() ?? 0xFFF49AC1,
+    mood: j['mood'] as String? ?? 'fluffy',
+    brightnessPref: j['brightness'] as String? ?? 'light',
+    gradientStrength: ((j['gradient'] as num?)?.toDouble() ?? 0.6).clamp(
+      0.0,
+      1.0,
+    ),
+    bgPattern: j['bg'] as String? ?? 'gradient',
+    bgImagePath: j['bgImage'] as String?,
+    cornerStyle: j['corner'] as String? ?? 'round',
   );
 }
 

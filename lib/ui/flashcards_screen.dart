@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'theme.dart';
 import 'dart:io';
 import 'dart:math' as math;
 
@@ -180,12 +181,10 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
           else
             Expanded(
               child: cards.isEmpty
-                  ? const Center(
-                      child: Text(
-                        'カードがありません\n右上の＋やCSV取り込み、ノートからの作成で追加できます',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Colors.grey),
-                      ),
+                  ? const StudyEmptyState(
+                      icon: Icons.style_outlined,
+                      title: 'カードがありません',
+                      message: '右上の＋やCSV取り込み、ノートからの作成で追加できます',
                     )
                   : ListView.builder(
                       itemCount: cards.length,
@@ -193,9 +192,7 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
                         final c = cards[i];
                         return ListTile(
                           leading: CircleAvatar(
-                            backgroundColor: Color(
-                              subjectColors[c.subject] ?? 0xFF8A93A6,
-                            ),
+                            backgroundColor: subjectColor(c.subject),
                             child: Text(
                               '${c.box + 1}',
                               style: const TextStyle(color: Colors.white),
@@ -328,7 +325,7 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
           name: subj,
           count: cs.length,
           due: cs.where((c) => c.isDue).length,
-          color: Color(subjectColors[subj] ?? 0xFF8A93A6),
+          color: subjectColor(subj),
           onTap: () => setState(() {
             _subject = subj;
             _deck = null;
@@ -367,7 +364,7 @@ class _FlashcardsScreenState extends ConsumerState<FlashcardsScreen> {
           name: unit,
           count: cs.length,
           due: cs.where((c) => c.isDue).length,
-          color: Color(subjectColors[_subject] ?? 0xFF8A93A6),
+          color: subjectColor(_subject ?? 'その他'),
           onTap: () => setState(() => _deck = unit),
           onLongPress: () => _unitMenu(unit),
         );

@@ -36,8 +36,11 @@ class PdfService {
     int targetWidth,
   ) async {
     final key = '$path#$pageIndex@$targetWidth';
-    final hit = _cache[key];
-    if (hit != null) return hit;
+    final hit = _cache.remove(key);
+    if (hit != null) {
+      _cache[key] = hit; // LRU touch
+      return hit;
+    }
     try {
       final doc = await _open(path);
       if (pageIndex < 0 || pageIndex >= doc.pages.length) return null;
@@ -50,12 +53,22 @@ class PdfService {
       if (rendered == null) return null;
       final image = await rendered.createImage();
       rendered.dispose();
-      if (_cache.length > 24) {
-        // Simple bound on memory for large PDFs.
-        final firstKey = _cache.keys.first;
-        _cache.remove(firstKey)?.dispose();
-      }
       _cache[key] = image;
+      // Bound memory by decoded bytes (~96MB) and count, evicting the
+      // least recently used pages first.
+      var bytes = 0;
+      for (final im in _cache.values) {
+        bytes += im.width * im.height * 4;
+      }
+      while (_cache.length > 1 &&
+          (_cache.length > 24 || bytes > 96 * 1024 * 1024)) {
+        final firstKey = _cache.keys.first;
+        final evicted = _cache.remove(firstKey);
+        if (evicted != null) {
+          bytes -= evicted.width * evicted.height * 4;
+          evicted.dispose();
+        }
+      }
       return image;
     } catch (_) {
       return null;

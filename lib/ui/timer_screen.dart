@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'theme.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -417,14 +418,14 @@ class _TimerScreenState extends ConsumerState<TimerScreen> {
                       child: LinearProgressIndicator(
                         value: e.value / maxSubject,
                         minHeight: 12,
-                        color: Color(
-                          lib.folders
-                                  .where((f) => f.name == e.key)
-                                  .firstOrNull
-                                  ?.colorValue ??
-                              subjectColors[e.key] ??
-                              0xFF8A93A6,
-                        ),
+                        color: () {
+                          final folder = lib.folders
+                              .where((f) => f.name == e.key)
+                              .firstOrNull;
+                          return folder != null
+                              ? Color(folder.colorValue)
+                              : subjectColor(e.key);
+                        }(),
                         backgroundColor: Colors.grey.shade200,
                       ),
                     ),

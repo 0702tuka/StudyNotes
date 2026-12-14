@@ -254,8 +254,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // ChatGPT quick button in the toolbar.
-    await tester.tap(find.byIcon(Icons.chat_bubble_outline).first);
+    // ChatGPT opens from the insert menu.
+    await tester.tap(find.byIcon(Icons.add_circle_outline).first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('ChatGPT'));
     await tester.pumpAndSettle();
     expect(find.byType(ChatGptView), findsOneWidget);
 

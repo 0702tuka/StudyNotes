@@ -84,6 +84,31 @@ double strokeWidthAt(Stroke s, InkPoint p) =>
 /// highlighter = wide translucent square-edged band.
 /// [fast] is for the live stroke while drawing: skips grain/texture so
 /// the pen tip never lags; the committed stroke paints full quality.
+/// Cached outline paths for even-width strokes. Building the smoothed
+/// path was repeated on every repaint; the path only depends on the
+/// points, so reuse it until the points change (count/endpoint check,
+/// same validation as Stroke.bounds).
+final Expando<(int, InkPoint?, InkPoint?, Path)> _pathCache = Expando();
+
+Path _cachedPath(Stroke s, Path Function() build) {
+  final pts = s.points;
+  final hit = _pathCache[s];
+  if (hit != null &&
+      hit.$1 == pts.length &&
+      identical(hit.$2, pts.isEmpty ? null : pts.first) &&
+      identical(hit.$3, pts.isEmpty ? null : pts.last)) {
+    return hit.$4;
+  }
+  final path = build();
+  _pathCache[s] = (
+    pts.length,
+    pts.isEmpty ? null : pts.first,
+    pts.isEmpty ? null : pts.last,
+    path,
+  );
+  return path;
+}
+
 void paintStroke(Canvas canvas, Stroke s, {bool fast = false}) {
   if (s.points.isEmpty) return;
   final base = Color(s.colorValue);
@@ -113,10 +138,13 @@ void paintStroke(Canvas canvas, Stroke s, {bool fast = false}) {
   if (s.shape) {
     // Shape strokes: exact straight segments, sharp corners, even width.
     paint.strokeWidth = s.width * s.pen.widthMultiplier;
-    final path = Path()..moveTo(pts.first.x, pts.first.y);
-    for (var i = 1; i < pts.length; i++) {
-      path.lineTo(pts[i].x, pts[i].y);
-    }
+    final path = _cachedPath(s, () {
+      final path = Path()..moveTo(pts.first.x, pts.first.y);
+      for (var i = 1; i < pts.length; i++) {
+        path.lineTo(pts[i].x, pts[i].y);
+      }
+      return path;
+    });
     canvas.drawPath(path, paint);
     return;
   }
@@ -155,15 +183,18 @@ void paintStroke(Canvas canvas, Stroke s, {bool fast = false}) {
     return;
   }
   paint.strokeWidth = strokeWidthAt(s, pts.first);
-  final path = Path()..moveTo(pts.first.x, pts.first.y);
-  for (var i = 1; i < pts.length - 1; i++) {
-    final mid = Offset(
-      (pts[i].x + pts[i + 1].x) / 2,
-      (pts[i].y + pts[i + 1].y) / 2,
-    );
-    path.quadraticBezierTo(pts[i].x, pts[i].y, mid.dx, mid.dy);
-  }
-  path.lineTo(pts.last.x, pts.last.y);
+  final path = _cachedPath(s, () {
+    final path = Path()..moveTo(pts.first.x, pts.first.y);
+    for (var i = 1; i < pts.length - 1; i++) {
+      final mid = Offset(
+        (pts[i].x + pts[i + 1].x) / 2,
+        (pts[i].y + pts[i + 1].y) / 2,
+      );
+      path.quadraticBezierTo(pts[i].x, pts[i].y, mid.dx, mid.dy);
+    }
+    path.lineTo(pts.last.x, pts.last.y);
+    return path;
+  });
   canvas.drawPath(path, paint);
 }
 

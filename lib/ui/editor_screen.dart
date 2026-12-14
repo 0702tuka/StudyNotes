@@ -59,6 +59,7 @@ import 'recording_screen.dart';
 import 'analytics_screen.dart';
 import 'ocr_cards_screen.dart';
 import 'text_fonts.dart';
+import 'theme.dart';
 
 part 'editor_page_tools.dart';
 part 'editor_batch2.dart';
@@ -281,6 +282,9 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   bool _erasing = false;
 
   bool _sidebarOpen = false;
+  // Study Desk toolbar: tray visibility + drag-to-dock offset.
+  bool _penTrayOpen = true;
+  Offset _toolbarDrag = Offset.zero;
   // Display mode / layers / smart eraser / structural undo.
   String _displayMode = 'normal';
   String? _activeLayerId;
@@ -1435,6 +1439,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             width: maxX - minX,
             height: maxY - minY,
             colorValue: _color == penPalette.first ? 0xFFF2C94C : _color,
+            tape: ref.read(libraryProvider)?.settings.maskTapeDefault ?? false,
           ),
         );
         _changed();
@@ -2227,7 +2232,6 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                   children: [
                     if (!widget.embedded && EditorScreen.openTabs.length > 1)
                       _tabBar(),
-                    if (_displayMode != 'focus') _toolbar(wide),
                     if (page.isManuscript) _manuscriptBar(note, page),
                     if (_recording) _recordingBar(),
                     if (_selected.isNotEmpty) _selectionBar(),
@@ -2797,6 +2801,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
                     if (!note.isInfinite) _pageBar(note),
                   ],
                 ),
+                if (_displayMode != 'focus') _toolbarOverlay(wide),
+                if (_displayMode == 'focus') _focusExitButton(),
                 _floatingToolbox(),
                 ToolWindowLayer(controller: _toolWindows),
               ],
@@ -3553,7 +3559,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
   Widget _pageSurface(NotePage page) {
     return ValueListenableBuilder<int>(
       valueListenable: _tick,
-      builder: (ctx, _, _) {
+      builder: (ctx, tick, _) {
         final hideColor =
             ref.read(libraryProvider)?.settings.redSheetColor ?? 0xFFE05252;
         // Static layer only: the live stroke is painted by
@@ -3561,15 +3567,18 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
         PagePainter make({ui.Image? pdf, ui.Image? tpl, ui.Image? bg}) =>
             PagePainter(
               page: page,
-              visibleRect:
-                  (_note?.isInfinite ?? false) && _viewport != Size.zero
-                  ? Rect.fromLTWH(
-                      ((-_offset.dx / _scale) / 1000).floor() * 1000,
-                      ((-_offset.dy / _scale) / 1000).floor() * 1000,
-                      _viewport.width / _scale + 2000,
-                      _viewport.height / _scale + 2000,
-                    )
-                  : null,
+              revision: tick,
+              // Cull off-viewport strokes on every page kind, not just
+              // infinite canvas. Tile-quantized so small pans do not
+              // trigger a repaint (shouldRepaint compares the rect).
+              visibleRect: _viewport == Size.zero
+                  ? null
+                  : Rect.fromLTWH(
+                      ((-_offset.dx / _scale) / 512).floor() * 512,
+                      ((-_offset.dy / _scale) / 512).floor() * 512,
+                      _viewport.width / _scale + 1024,
+                      _viewport.height / _scale + 1024,
+                    ),
               pdfImage: pdf,
               templateImage: tpl,
               customBgImage: bg,
@@ -3645,10 +3654,15 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 
   final Map<String, Future<ui.Image?>> _imageCache = {};
   Future<ui.Image?> _decodeImageFile(String path) {
+    // Bounded decode (page background never needs more than ~1600px)
+    // and a small cache so template images cannot grow memory forever.
+    if (_imageCache.length > 8 && !_imageCache.containsKey(path)) {
+      _imageCache.remove(_imageCache.keys.first);
+    }
     return _imageCache.putIfAbsent(path, () async {
       try {
         final bytes = await File(path).readAsBytes();
-        final codec = await ui.instantiateImageCodec(bytes);
+        final codec = await ui.instantiateImageCodec(bytes, targetWidth: 1600);
         final frame = await codec.getNextFrame();
         return frame.image;
       } catch (_) {
@@ -4565,33 +4579,122 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
     );
   }
 
+  // ---- Study Desk toolbar: floating pill (max 8), pen tray, contextual
+  // bar, drag to dock on any edge, focus mode with a single small button.
+
+  String get _toolbarDock {
+    final pos = ref.read(libraryProvider)?.settings.toolbarPosition ?? 'top';
+    return const ['top', 'bottom', 'left', 'right'].contains(pos) ? pos : 'top';
+  }
+
+  bool get _toolbarVertical =>
+      _toolbarDock == 'left' || _toolbarDock == 'right';
+
+  /// Overlay placement for the floating toolbar + tray.
+  Widget _toolbarOverlay(bool wide) {
+    final dock = _toolbarDock;
+    final vertical = _toolbarVertical;
+    final bar = Transform.translate(
+      offset: _toolbarDrag,
+      child: vertical
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (dock == 'right') _contextTray(vertical: true),
+                _toolbar(wide),
+                if (dock == 'left') _contextTray(vertical: true),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (dock == 'bottom') _contextTray(vertical: false),
+                _toolbar(wide),
+                if (dock == 'top') _contextTray(vertical: false),
+              ],
+            ),
+    );
+    // Keep clear of the contextual bars stacked at the top of the canvas
+    // (manuscript / recording / selection / drafting).
+    final topInset = 8.0 +
+        (_page.isManuscript ? 56 : 0) +
+        (_recording ? 48 : 0) +
+        (_selected.isNotEmpty ? 48 : 0) +
+        (_compassVisible ? 48 : 0) +
+        (_protractorVisible ? 48 : 0) +
+        (_triangleVisible ? 48 : 0);
+    return Positioned(
+      left: dock == 'left' ? 8 : (vertical ? null : 0),
+      right: dock == 'right' ? 8 : (vertical ? null : 0),
+      top: dock == 'top' ? topInset : (vertical ? 0 : null),
+      bottom: dock == 'bottom' ? 64 : (vertical ? 0 : null),
+      child: vertical
+          ? Center(child: bar)
+          : Align(alignment: Alignment.topCenter, child: bar),
+    );
+  }
+
+  /// Small round button shown in focus mode to bring the UI back.
+  Widget _focusExitButton() {
+    return Positioned(
+      right: 14,
+      bottom: 70,
+      child: Material(
+        elevation: 3,
+        shape: const CircleBorder(),
+        color: Theme.of(context).cardTheme.color,
+        child: IconButton(
+          tooltip: '集中モードを終了',
+          icon: const Icon(Icons.visibility_outlined),
+          onPressed: () => setState(() => _displayMode = 'normal'),
+        ),
+      ),
+    );
+  }
+
+  void _dockToolbar(Offset globalPosition) {
+    final size = MediaQuery.sizeOf(context);
+    final dx = globalPosition.dx / size.width;
+    final dy = globalPosition.dy / size.height;
+    final distances = <String, double>{
+      'left': dx,
+      'right': 1 - dx,
+      'top': dy,
+      'bottom': 1 - dy,
+    };
+    final dock = distances.entries
+        .reduce((a, b) => a.value < b.value ? a : b)
+        .key;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      lib.settings.toolbarPosition = dock;
+    });
+    setState(() => _toolbarDrag = Offset.zero);
+  }
+
   Widget _toolbar(bool wide) {
-    Widget toolBtn(
-      Tool t,
-      IconData icon,
-      String tip, {
+    final vertical = _toolbarVertical;
+    final scheme = Theme.of(context).colorScheme;
+    final tokens = StudyTokens.of(context);
+
+    Widget btn({
+      required IconData icon,
+      required String tip,
+      required bool selected,
+      required VoidCallback onTap,
       VoidCallback? onLongPress,
     }) {
-      final selected = _tool == t;
-      final scheme = Theme.of(context).colorScheme;
       return Tooltip(
         message: tip,
         child: InkWell(
           borderRadius: BorderRadius.circular(999),
-          onTap: () => setState(() {
-            if ((t == Tool.eraser || t == Tool.strokeEraser) &&
-                _tool != Tool.eraser &&
-                _tool != Tool.strokeEraser) {
-              _toolBeforeEraser = _tool;
-            }
-            _tool = t;
-          }),
+          onTap: onTap,
           onLongPress: onLongPress,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 42,
-            height: 42,
-            margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+            duration: const Duration(milliseconds: 160),
+            width: 44,
+            height: 44,
+            margin: const EdgeInsets.all(3),
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               gradient: selected
@@ -4604,8 +4707,8 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
               boxShadow: selected
                   ? [
                       BoxShadow(
-                        color: scheme.primary.withValues(alpha: 0.4),
-                        blurRadius: 10,
+                        color: scheme.primary.withValues(alpha: 0.35),
+                        blurRadius: 9,
                         offset: const Offset(0, 3),
                       ),
                     ]
@@ -4613,7 +4716,7 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
             ),
             child: Icon(
               icon,
-              size: 21,
+              size: 22,
               color: selected ? Colors.white : scheme.onSurfaceVariant,
             ),
           ),
@@ -4621,451 +4724,618 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
       );
     }
 
+    void selectTool(Tool t) {
+      setState(() {
+        if ((t == Tool.eraser || t == Tool.strokeEraser) &&
+            _tool != Tool.eraser &&
+            _tool != Tool.strokeEraser) {
+          _toolBeforeEraser = _tool;
+        }
+        _tool = t;
+        _penTrayOpen = true;
+      });
+    }
+
+    final isPen = _tool == Tool.pen && _pen != PenType.highlighter;
+    final isHighlighter = _tool == Tool.pen && _pen == PenType.highlighter;
+    final items = <Widget>[
+      // Drag handle: drag the pill to any edge to dock it there.
+      GestureDetector(
+        onPanUpdate: (d) => setState(() => _toolbarDrag += d.delta),
+        onPanEnd: (d) => _dockToolbar(d.globalPosition),
+        child: Tooltip(
+          message: 'ドラッグで上下左右に移動',
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Icon(
+              vertical ? Icons.drag_handle : Icons.drag_indicator,
+              size: 20,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+      btn(
+        icon: Icons.edit,
+        tip: 'ペン（${_pen.label}）',
+        selected: isPen,
+        onTap: () {
+          if (isPen) {
+            setState(() => _penTrayOpen = !_penTrayOpen);
+          } else {
+            if (_pen == PenType.highlighter) _pen = PenType.ball;
+            selectTool(Tool.pen);
+          }
+        },
+        onLongPress: _penSettingsSheet,
+      ),
+      btn(
+        icon: Icons.border_color_outlined,
+        tip: '蛍光ペン',
+        selected: isHighlighter,
+        onTap: () {
+          if (isHighlighter) {
+            setState(() => _penTrayOpen = !_penTrayOpen);
+          } else {
+            _pen = PenType.highlighter;
+            if (_color == penPalette.first) _color = 0xFFFFD93B;
+            selectTool(Tool.pen);
+          }
+        },
+        onLongPress: _penSettingsSheet,
+      ),
+      btn(
+        icon: Icons.auto_fix_off,
+        tip: '消しゴム',
+        selected: _tool == Tool.eraser || _tool == Tool.strokeEraser,
+        onTap: () => selectTool(
+          _tool == Tool.strokeEraser ? Tool.strokeEraser : Tool.eraser,
+        ),
+        onLongPress: _smartEraserSheet,
+      ),
+      btn(
+        icon: Icons.gesture,
+        tip: '投げ縄選択',
+        selected: _tool == Tool.lasso,
+        onTap: () => selectTool(Tool.lasso),
+      ),
+      btn(
+        icon: Icons.category_outlined,
+        tip: '図形（長押しで種類選択）',
+        selected: _tool == Tool.shape,
+        onTap: () => selectTool(Tool.shape),
+        onLongPress: _shapeKindSheet,
+      ),
+      btn(
+        icon: Icons.text_fields,
+        tip: 'テキスト',
+        selected: _tool == Tool.text,
+        onTap: () => selectTool(Tool.text),
+      ),
+      btn(
+        icon: Icons.add_circle_outline,
+        tip: '挿入・その他',
+        selected: false,
+        onTap: _insertMenuSheet,
+      ),
+      btn(
+        icon: Icons.apps_outlined,
+        tip: 'ツール（グラフ・周期表・ChatGPTなどをウィンドウで開く）',
+        selected: false,
+        onTap: _toolPickerSheet,
+      ),
+    ];
+
     return Container(
-      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
       decoration: BoxDecoration(
         color: Theme.of(context).cardTheme.color,
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: Colors.black.withValues(alpha: 0.06)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.10),
-            blurRadius: 18,
-            offset: const Offset(0, 6),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(tokens.toolbarRadius),
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: tokens.softShadow(context),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+      child: vertical
+          ? Column(mainAxisSize: MainAxisSize.min, children: items)
+          : Row(mainAxisSize: MainAxisSize.min, children: items),
+    );
+  }
+
+  /// Contextual tray under/beside the pill: pen tray while writing,
+  /// shape kinds, eraser options, mask options, PDF actions, view mode.
+  Widget _contextTray({required bool vertical}) {
+    if (!_penTrayOpen || _displayMode == 'view') {
+      if (_displayMode == 'view') {
+        return _trayShell(
+          vertical: vertical,
           children: [
-            toolBtn(Tool.pen, Icons.edit, 'ペン'),
-            InkWell(
-              borderRadius: BorderRadius.circular(999),
-              onTap: _penSettingsSheet,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 8,
-                  vertical: 10,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(_pen.label, style: const TextStyle(fontSize: 13)),
-                    const Icon(Icons.arrow_drop_down, size: 18),
-                  ],
-                ),
-              ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Text('閲覧モード（編集不可）', style: TextStyle(fontSize: 12)),
             ),
-            toolBtn(Tool.eraser, Icons.auto_fix_off, '部分消しゴム'),
-            toolBtn(Tool.strokeEraser, Icons.layers_clear, 'ストローク消しゴム'),
-            toolBtn(Tool.lasso, Icons.gesture, '投げ縄選択'),
-            toolBtn(
-              Tool.shape,
-              Icons.category_outlined,
-              '図形（長押しで種類選択）',
-              onLongPress: _shapeKindSheet,
+            TextButton(
+              onPressed: () => setState(() => _displayMode = 'normal'),
+              child: const Text('通常に戻る'),
             ),
-            if (_tool == Tool.shape)
-              for (final (kind, icon, label) in const [
-                (ShapeKind.line, Icons.horizontal_rule, '直線'),
-                (ShapeKind.rect, Icons.crop_square, '四角形'),
-                (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
-                (ShapeKind.triangle, Icons.change_history, '三角形'),
-                (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
-                (ShapeKind.polygon, Icons.pentagon_outlined, '多角形'),
-                (ShapeKind.table, Icons.table_chart_outlined, '表'),
-                (ShapeKind.axes, Icons.show_chart, '座標軸'),
-                (ShapeKind.graph, Icons.grid_on, 'グラフ'),
-              ])
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: ChoiceChip(
-                    avatar: Icon(icon, size: 16),
-                    label: Text(label),
-                    selected: _shape == kind,
-                    onSelected: (_) => setState(() => _shape = kind),
-                  ),
-                ),
-            if (_tool == Tool.shape && _shape == ShapeKind.polygon)
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: FilledButton.tonal(
-                  onPressed: _polygonPoints.length >= 3 ? _finishPolygon : null,
-                  child: Text('多角形を閉じる (${_polygonPoints.length}点)'),
-                ),
-              ),
-            if (_tool == Tool.shape && _shape == ShapeKind.table) ...[
-              Text(
-                '行$_tableRows 列$_tableCols',
-                style: const TextStyle(fontSize: 12),
-              ),
-              IconButton(
-                tooltip: '行を増やす',
-                icon: const Icon(Icons.add, size: 18),
-                onPressed: () =>
-                    setState(() => _tableRows = (_tableRows + 1).clamp(1, 20)),
-              ),
-              IconButton(
-                tooltip: '列を増やす',
-                icon: const Icon(Icons.add_box_outlined, size: 18),
-                onPressed: () =>
-                    setState(() => _tableCols = (_tableCols + 1).clamp(1, 12)),
-              ),
-              IconButton(
-                tooltip: '行列を減らす',
-                icon: const Icon(Icons.remove, size: 18),
-                onPressed: () => setState(() {
-                  _tableRows = (_tableRows - 1).clamp(1, 20);
-                  _tableCols = (_tableCols - 1).clamp(1, 12);
-                }),
-              ),
-            ],
-            toolBtn(Tool.text, Icons.text_fields, 'テキスト'),
-            toolBtn(Tool.mask, Icons.rectangle_outlined, '暗記マーカー（隠す範囲）'),
-            toolBtn(Tool.laser, Icons.highlight, 'レーザーポインター'),
-            toolBtn(Tool.pan, Icons.pan_tool_outlined, '移動'),
-            Tooltip(
-              message: _rulerVisible ? '定規を隠す' : '定規を表示',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () => setState(() {
-                  _rulerVisible = !_rulerVisible;
-                  if (_rulerVisible && _rulerCenter == null) {
-                    _rulerCenter = Offset(
-                      _viewport.width / 2,
-                      _viewport.height / 2,
-                    );
-                  }
-                }),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _rulerVisible
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : null,
-                  ),
-                  child: Icon(
-                    Icons.straighten,
-                    size: 21,
-                    color: _rulerVisible
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: '作図ツール',
-              icon: Icon(
-                Icons.architecture_outlined,
-                size: 21,
-                color: _compassVisible || _protractorVisible || _triangleVisible
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.onSurfaceVariant,
-              ),
-              onSelected: (v) => setState(() {
-                if (v == 'compass') _compassVisible = !_compassVisible;
-                if (v == 'protractor') {
-                  _protractorVisible = !_protractorVisible;
-                }
-                if (v == 'triangle') _triangleVisible = !_triangleVisible;
-                if (v == 'ruler') _rulerVisible = !_rulerVisible;
-              }),
-              itemBuilder: (_) => [
-                CheckedPopupMenuItem(
-                  value: 'ruler',
-                  checked: _rulerVisible,
-                  child: const Text('定規'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'compass',
-                  checked: _compassVisible,
-                  child: const Text('コンパス'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'protractor',
-                  checked: _protractorVisible,
-                  child: const Text('分度器'),
-                ),
-                CheckedPopupMenuItem(
-                  value: 'triangle',
-                  checked: _triangleVisible,
-                  child: const Text('三角定規'),
-                ),
-              ],
-            ),
-            Tooltip(
-              message: '数式を挿入',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _insertMath,
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.functions_outlined,
-                    size: 21,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            Tooltip(
-              message: 'ツール（グラフ・周期表・ChatGPTなどをウィンドウで開く）',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _toolPickerSheet,
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.apps_outlined,
-                    size: 21,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
-                ),
-              ),
-            ),
-            Tooltip(
-              message: 'ChatGPTをウィンドウで開く',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _openChatGptWindow,
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.chat_bubble_outline,
-                    size: 21,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            Tooltip(
-              message: _recording ? '録音を停止して保存' : '録音を開始',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _toggleRecording,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: _recording ? Colors.red : null,
-                  ),
-                  child: Icon(
-                    _recording ? Icons.stop : Icons.mic_outlined,
-                    size: 21,
-                    color: _recording
-                        ? Colors.white
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            Tooltip(
-              message: _sidebarOpen ? 'ページ一覧を閉じる' : 'ページ一覧を開く',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () => setState(() => _sidebarOpen = !_sidebarOpen),
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.view_sidebar_outlined,
-                    size: 21,
-                    color: _sidebarOpen
-                        ? Theme.of(context).colorScheme.primary
-                        : Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            Tooltip(
-              message: _miniRunning ? 'タイマーを止めて記録' : '学習タイマー開始',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _toggleMiniTimer,
-                child: Container(
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    color: _miniRunning
-                        ? Theme.of(context).colorScheme.primaryContainer
-                        : null,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _miniRunning
-                            ? Icons.stop_circle_outlined
-                            : Icons.timer_outlined,
-                        size: 20,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                      if (_miniSeconds > 0 || _miniRunning)
-                        Text(
-                          ' ${_fmtElapsed(_miniSeconds)}',
-                          style: const TextStyle(fontSize: 13),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            for (final preset
-                in ref.read(libraryProvider)?.settings.penPresets ??
-                    const <PenPreset>[])
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(999),
-                  onTap: () => setState(() {
-                    _pen = preset.pen;
-                    _color = preset.colorValue;
-                    _width = preset.width;
-                    _opacity = preset.opacity;
-                    _tool = Tool.pen;
-                  }),
-                  onLongPress: () => _deletePenPreset(preset),
-                  child: Chip(
-                    avatar: CircleAvatar(
-                      backgroundColor: Color(preset.colorValue),
-                      radius: 8,
-                    ),
-                    label: Text(
-                      preset.name,
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ),
-            Tooltip(
-              message: '今のペンをプリセット保存',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _savePenPreset,
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: 2,
-                    vertical: 6,
-                  ),
-                  child: Icon(
-                    Icons.bookmark_add_outlined,
-                    size: 21,
-                    color: Theme.of(context).colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ),
-            const VerticalDivider(width: 16),
-            for (final c in _keptColors())
-              GestureDetector(
-                onTap: () => setState(() {
-                  _color = c;
-                  if (_tool == Tool.eraser || _tool == Tool.strokeEraser) {
-                    _tool = Tool.pen;
-                  }
-                }),
-                child: Container(
-                  width: _color == c ? 28 : 24,
-                  height: _color == c ? 28 : 24,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    color: Color(c),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color: _color == c
-                          ? const Color(0xFF4C7DD9)
-                          : Colors.grey.shade400,
-                      width: _color == c ? 3 : 1,
-                    ),
-                  ),
-                ),
-              ),
-            Tooltip(
-              message: '色の一覧から選ぶ',
-              child: InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: _colorListSheet,
-                child: Container(
-                  width: 28,
-                  height: 28,
-                  margin: const EdgeInsets.symmetric(horizontal: 2),
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.grey.shade500),
-                  ),
-                  child: const Icon(Icons.add, size: 18),
-                ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Text('太さ', style: TextStyle(fontSize: 12)),
-            SizedBox(
-              width: 110,
-              child: Slider(
-                value: _tool == Tool.eraser || _tool == Tool.strokeEraser
-                    ? _eraserRadius
-                    : _width,
-                min: 0.8,
-                max: _tool == Tool.eraser || _tool == Tool.strokeEraser
-                    ? 60
-                    : 14,
-                onChanged: (v) => setState(() {
-                  if (_tool == Tool.eraser || _tool == Tool.strokeEraser) {
-                    _eraserRadius = v;
-                  } else {
-                    _width = v;
-                  }
-                }),
-              ),
-            ),
-            Text(
+          ],
+        );
+      }
+      return const SizedBox.shrink();
+    }
+    final children = switch (_tool) {
+      Tool.pen => _penTrayItems(),
+      Tool.eraser || Tool.strokeEraser => _eraserTrayItems(),
+      Tool.shape => _shapeTrayItems(),
+      Tool.mask => _maskTrayItems(),
+      Tool.text => <Widget>[
+        const Padding(
+          padding: EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+          child: Text('タップで文字を置けます', style: TextStyle(fontSize: 12)),
+        ),
+        IconButton(
+          tooltip: '数式を挿入',
+          icon: const Icon(Icons.functions_outlined),
+          onPressed: _insertMath,
+        ),
+      ],
+      _ => <Widget>[
+        if (_page.isPdf) ...[
+          TextButton.icon(
+            onPressed: _pdfEditSheet,
+            icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+            label: const Text('PDF編集'),
+          ),
+          TextButton.icon(
+            onPressed: () => _menuAction('clipProblem'),
+            icon: const Icon(Icons.content_cut, size: 18),
+            label: const Text('問題を切り抜く'),
+          ),
+        ] else
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Text(
               '${(_scale * 100).round()}%',
               style: const TextStyle(fontSize: 12),
             ),
-            const SizedBox(width: 8),
-          ],
+          ),
+      ],
+    };
+    if (children.isEmpty) return const SizedBox.shrink();
+    return _trayShell(vertical: vertical, children: children);
+  }
+
+  Widget _trayShell({required bool vertical, required List<Widget> children}) {
+    final tokens = StudyTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    final content = vertical
+        ? SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, children: children),
+          )
+        : SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(mainAxisSize: MainAxisSize.min, children: children),
+          );
+    return Container(
+      margin: vertical
+          ? const EdgeInsets.symmetric(horizontal: 6)
+          : const EdgeInsets.only(top: 6),
+      constraints: vertical
+          ? const BoxConstraints(maxHeight: 460, maxWidth: 76)
+          : BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width - 24),
+      decoration: BoxDecoration(
+        color: Theme.of(context).cardTheme.color,
+        borderRadius: BorderRadius.circular(tokens.toolbarRadius),
+        border: Border.all(color: scheme.outlineVariant),
+        boxShadow: tokens.softShadow(context),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      child: content,
+    );
+  }
+
+  List<Widget> _penTrayItems() {
+    final settings = ref.read(libraryProvider)?.settings;
+    return [
+      for (final pen in PenType.values)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: ChoiceChip(
+            label: Text(pen.label, style: const TextStyle(fontSize: 12)),
+            selected: _pen == pen,
+            onSelected: (_) => setState(() {
+              _pen = pen;
+              _tool = Tool.pen;
+              if (pen == PenType.highlighter && _color == penPalette.first) {
+                _color = 0xFFFFD93B;
+              }
+            }),
+          ),
+        ),
+      const SizedBox(width: 6),
+      const Text('太さ', style: TextStyle(fontSize: 12)),
+      SizedBox(
+        width: 110,
+        child: Slider(
+          value: _width,
+          min: 0.8,
+          max: 14,
+          onChanged: (v) => setState(() => _width = v),
+        ),
+      ),
+      // 5 kept colors + palette.
+      for (final c in _keptColors())
+        GestureDetector(
+          onTap: () => setState(() {
+            _color = c;
+            _tool = Tool.pen;
+          }),
+          onLongPress: () => _swapKeptColor(c),
+          child: Container(
+            width: _color == c ? 30 : 25,
+            height: _color == c ? 30 : 25,
+            margin: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              color: Color(c),
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: _color == c
+                    ? Theme.of(context).colorScheme.primary
+                    : Theme.of(context).colorScheme.outlineVariant,
+                width: _color == c ? 3 : 1,
+              ),
+            ),
+          ),
+        ),
+      IconButton(
+        tooltip: '色の一覧から選ぶ',
+        icon: const Icon(Icons.palette_outlined, size: 22),
+        onPressed: _colorListSheet,
+      ),
+      for (final preset in settings?.penPresets ?? const <PenPreset>[])
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(999),
+            onTap: () => setState(() {
+              _pen = preset.pen;
+              _color = preset.colorValue;
+              _width = preset.width;
+              _opacity = preset.opacity;
+              _tool = Tool.pen;
+            }),
+            onLongPress: () => _deletePenPreset(preset),
+            child: Chip(
+              avatar: CircleAvatar(
+                backgroundColor: Color(preset.colorValue),
+                radius: 8,
+              ),
+              label: Text(preset.name, style: const TextStyle(fontSize: 12)),
+              visualDensity: VisualDensity.compact,
+            ),
+          ),
+        ),
+      IconButton(
+        tooltip: '今のペンをプリセット保存',
+        icon: const Icon(Icons.bookmark_add_outlined, size: 21),
+        onPressed: _savePenPreset,
+      ),
+      IconButton(
+        tooltip: 'ペンの詳細設定',
+        icon: const Icon(Icons.tune_outlined, size: 21),
+        onPressed: _penSettingsSheet,
+      ),
+    ];
+  }
+
+  Future<void> _swapKeptColor(int current) async {
+    final picked = await showColorPalette(
+      context,
+      title: 'お気に入りカラーを入れ替え',
+      current: current,
+    );
+    if (picked == null) return;
+    ref.read(libraryProvider.notifier).mutate((lib) {
+      final kept = lib.settings.keptPenColors;
+      final i = kept.indexOf(current);
+      if (i >= 0) kept[i] = picked;
+    });
+    setState(() => _color = picked);
+  }
+
+  List<Widget> _eraserTrayItems() {
+    return [
+      ChoiceChip(
+        label: const Text('部分消し'),
+        selected: _tool == Tool.eraser,
+        onSelected: (_) => setState(() => _tool = Tool.eraser),
+      ),
+      const SizedBox(width: 6),
+      ChoiceChip(
+        label: const Text('ストローク消し'),
+        selected: _tool == Tool.strokeEraser,
+        onSelected: (_) => setState(() => _tool = Tool.strokeEraser),
+      ),
+      const SizedBox(width: 6),
+      const Text('大きさ', style: TextStyle(fontSize: 12)),
+      SizedBox(
+        width: 110,
+        child: Slider(
+          value: _eraserRadius,
+          min: 4,
+          max: 60,
+          onChanged: (v) => setState(() => _eraserRadius = v),
+        ),
+      ),
+      TextButton.icon(
+        onPressed: _smartEraserSheet,
+        icon: const Icon(Icons.auto_awesome_outlined, size: 18),
+        label: const Text('スマート消しゴム'),
+      ),
+    ];
+  }
+
+  List<Widget> _shapeTrayItems() {
+    return [
+      for (final (kind, icon, label) in const [
+        (ShapeKind.line, Icons.horizontal_rule, '直線'),
+        (ShapeKind.rect, Icons.crop_square, '四角形'),
+        (ShapeKind.ellipse, Icons.circle_outlined, '楕円'),
+        (ShapeKind.triangle, Icons.change_history, '三角形'),
+        (ShapeKind.arrow, Icons.arrow_forward, '矢印'),
+        (ShapeKind.polygon, Icons.pentagon_outlined, '多角形'),
+        (ShapeKind.table, Icons.table_chart_outlined, '表'),
+        (ShapeKind.axes, Icons.show_chart, '座標軸'),
+        (ShapeKind.graph, Icons.grid_on, 'グラフ'),
+      ])
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: ChoiceChip(
+            avatar: Icon(icon, size: 16),
+            label: Text(label),
+            selected: _shape == kind,
+            onSelected: (_) => setState(() => _shape = kind),
+          ),
+        ),
+      if (_shape == ShapeKind.polygon)
+        FilledButton.tonal(
+          onPressed: _polygonPoints.length >= 3 ? _finishPolygon : null,
+          child: Text('多角形を閉じる (${_polygonPoints.length}点)'),
+        ),
+      if (_shape == ShapeKind.table) ...[
+        Text('行$_tableRows 列$_tableCols', style: const TextStyle(fontSize: 12)),
+        IconButton(
+          tooltip: '行を増やす',
+          icon: const Icon(Icons.add, size: 18),
+          onPressed: () =>
+              setState(() => _tableRows = (_tableRows + 1).clamp(1, 20)),
+        ),
+        IconButton(
+          tooltip: '列を増やす',
+          icon: const Icon(Icons.add_box_outlined, size: 18),
+          onPressed: () =>
+              setState(() => _tableCols = (_tableCols + 1).clamp(1, 12)),
+        ),
+        IconButton(
+          tooltip: '行列を減らす',
+          icon: const Icon(Icons.remove, size: 18),
+          onPressed: () => setState(() {
+            _tableRows = (_tableRows - 1).clamp(1, 20);
+            _tableCols = (_tableCols - 1).clamp(1, 12);
+          }),
+        ),
+      ],
+    ];
+  }
+
+  List<Widget> _maskTrayItems() {
+    final settings = ref.read(libraryProvider)?.settings;
+    final tape = settings?.maskTapeDefault ?? false;
+    return [
+      const Padding(
+        padding: EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+        child: Text('ドラッグで隠す範囲を指定', style: TextStyle(fontSize: 12)),
+      ),
+      ChoiceChip(
+        label: const Text('マスキングテープ'),
+        selected: tape,
+        onSelected: (v) {
+          ref.read(libraryProvider.notifier).mutate((lib) {
+            lib.settings.maskTapeDefault = v;
+          });
+          setState(() {});
+        },
+      ),
+      const SizedBox(width: 6),
+      ChoiceChip(
+        label: const Text('赤シート'),
+        selected: _redSheet,
+        onSelected: (v) => setState(() => _redSheet = v),
+      ),
+    ];
+  }
+
+  /// Insert / secondary actions that used to crowd the toolbar.
+  Future<void> _insertMenuSheet() async {
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '挿入・その他',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 12),
+              LayoutBuilder(
+                builder: (ctx, constraints) => GridView.count(
+                  crossAxisCount: constraints.maxWidth > 560 ? 7 : 4,
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  mainAxisSpacing: 8,
+                  crossAxisSpacing: 8,
+                  childAspectRatio: 0.95,
+                  children: [
+                    for (final (value, icon, label) in [
+                      ('image', Icons.image_outlined, '画像'),
+                      ('camera', Icons.photo_camera_outlined, 'カメラ'),
+                      ('math', Icons.functions_outlined, '数式'),
+                      ('object', Icons.widgets_outlined, 'オブジェクト'),
+                      ('chatgpt', Icons.chat_bubble_outline, 'ChatGPT'),
+                      ('mask', Icons.rectangle_outlined, '暗記マーカー'),
+                      ('laser', Icons.highlight, 'レーザー'),
+                      ('pan', Icons.pan_tool_outlined, '移動'),
+                      (
+                        'ruler',
+                        Icons.straighten,
+                        _rulerVisible ? '定規を隠す' : '定規を表示',
+                      ),
+                      ('drafting', Icons.architecture_outlined, '作図ツール'),
+                      (
+                        'record',
+                        _recording ? Icons.stop : Icons.mic_outlined,
+                        _recording ? '録音を停止' : '録音',
+                      ),
+                      (
+                        'timer',
+                        _miniRunning
+                            ? Icons.stop_circle_outlined
+                            : Icons.timer_outlined,
+                        _miniRunning
+                            ? 'タイマー ${_fmtElapsed(_miniSeconds)}'
+                            : 'タイマー',
+                      ),
+                      (
+                        'sidebar',
+                        Icons.view_sidebar_outlined,
+                        _sidebarOpen ? 'ページ一覧を閉じる' : 'ページ一覧',
+                      ),
+                      ('focus', Icons.center_focus_strong_outlined, '集中モード'),
+                    ])
+                      InkWell(
+                        borderRadius: BorderRadius.circular(
+                          StudyTokens.of(ctx).cardRadius * 0.7,
+                        ),
+                        onTap: () => Navigator.pop(ctx, value),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            CircleAvatar(
+                              radius: 24,
+                              backgroundColor: StudyTokens.of(ctx).seed
+                                  .withValues(alpha: 0.16),
+                              child: Icon(
+                                icon,
+                                color: Theme.of(ctx).colorScheme.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              label,
+                              textAlign: TextAlign.center,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || action == null) return;
+    switch (action) {
+      case 'image':
+        await _insertImage();
+      case 'camera':
+        await _insertImageFromCamera();
+      case 'math':
+        await _insertMath();
+      case 'object':
+        await _addObjectMenu();
+      case 'chatgpt':
+        _openChatGptWindow();
+      case 'mask':
+        setState(() {
+          _tool = Tool.mask;
+          _penTrayOpen = true;
+        });
+      case 'laser':
+        setState(() => _tool = Tool.laser);
+      case 'pan':
+        setState(() => _tool = Tool.pan);
+      case 'ruler':
+        setState(() {
+          _rulerVisible = !_rulerVisible;
+          if (_rulerVisible && _rulerCenter == null) {
+            _rulerCenter = Offset(_viewport.width / 2, _viewport.height / 2);
+          }
+        });
+      case 'drafting':
+        await _draftingMenuSheet();
+      case 'record':
+        await _toggleRecording();
+      case 'timer':
+        _toggleMiniTimer();
+      case 'sidebar':
+        setState(() => _sidebarOpen = !_sidebarOpen);
+      case 'focus':
+        setState(() => _displayMode = 'focus');
+    }
+  }
+
+  Future<void> _draftingMenuSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final (label, value, onChanged)
+                  in <(String, bool, ValueChanged<bool>)>[
+                    (
+                      '定規',
+                      _rulerVisible,
+                      (v) => setState(() => _rulerVisible = v),
+                    ),
+                    (
+                      'コンパス',
+                      _compassVisible,
+                      (v) => setState(() => _compassVisible = v),
+                    ),
+                    (
+                      '分度器',
+                      _protractorVisible,
+                      (v) => setState(() => _protractorVisible = v),
+                    ),
+                    (
+                      '三角定規',
+                      _triangleVisible,
+                      (v) => setState(() => _triangleVisible = v),
+                    ),
+                  ])
+                SwitchListTile(
+                  title: Text(label),
+                  value: value,
+                  onChanged: (v) {
+                    onChanged(v);
+                    setLocal(() {});
+                  },
+                ),
+            ],
+          ),
         ),
       ),
     );
@@ -7638,8 +7908,13 @@ class _EditorScreenState extends ConsumerState<EditorScreen> {
 }
 
 class _ThumbPainter extends CustomPainter {
-  _ThumbPainter(this.page);
+  _ThumbPainter(this.page)
+    : _signature =
+          '${page.strokes.length}|${page.strokes.isEmpty ? '' : page.strokes.last.id}|'
+          '${page.texts.length}|${page.paper}|${page.paperColorValue}|'
+          '${page.manuscriptText.length}|${page.images.length}';
   final NotePage page;
+  final String _signature;
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
@@ -7710,7 +7985,8 @@ class _ThumbPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ThumbPainter old) => true;
+  bool shouldRepaint(_ThumbPainter old) =>
+      !identical(page, old.page) || _signature != old._signature;
 }
 
 /// Wave preview for pen type cards. Drawn with the real stroke painter

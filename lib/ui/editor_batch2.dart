@@ -12,7 +12,13 @@ extension _EditorBatch2 on _EditorScreenState {
       transparentBg: img.transparentBg,
       tintValue: img.tintValue,
     );
-    final image = Image.file(File(img.path), fit: BoxFit.cover);
+    // Decode near display size (x2 for zoom) instead of full camera
+    // resolution; a 6000px photo shown at 300pt was pure memory/CPU.
+    final image = Image.file(
+      File(img.path),
+      fit: BoxFit.cover,
+      cacheWidth: (img.width * 2).clamp(64, 2048).round(),
+    );
     return filter == null
         ? image
         : ColorFiltered(colorFilter: filter, child: image);
@@ -2000,11 +2006,12 @@ extension _EditorBatch2 on _EditorScreenState {
         onPressed: _radialMenu,
       ),
     ];
+    // Opposite side from the main pill so the two never overlap.
     return Positioned(
-      left: pos == 'left' ? 8 : (vertical ? null : 0),
-      right: pos == 'right' ? 8 : (vertical ? null : 0),
+      left: pos == 'right' ? 8 : (vertical ? null : 0),
+      right: pos == 'left' ? 8 : (vertical ? null : 0),
       top: vertical ? 90 : null,
-      bottom: pos == 'bottom' ? 84 : null,
+      bottom: pos == 'bottom' ? 176 : null,
       child: vertical || pos == 'bottom'
           ? Material(
               elevation: 4,

@@ -2,6 +2,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'cover_design.dart' show MaskingTapePainter;
+
 import '../ink/ink_engine.dart';
 import '../models/models.dart';
 import 'text_fonts.dart';
@@ -60,19 +62,31 @@ void paintPaper(
     tp.paint(canvas, at);
   }
 
+  // Ruling lines are batched into one Path per style: a grid page was
+  // hundreds of separate drawLine calls on every repaint.
   void ruled({double from = 0}) {
+    final path = Path();
     for (var y = r.top + s; y < r.bottom; y += s) {
-      hLine(y, r.left + from);
+      path
+        ..moveTo(r.left + from, y)
+        ..lineTo(r.right, y);
     }
+    canvas.drawPath(path, paint);
   }
 
   void gridLines(double step, {bool faintMinor = false}) {
+    final path = Path();
     for (var y = r.top + step; y < r.bottom; y += step) {
-      hLine(y);
+      path
+        ..moveTo(r.left, y)
+        ..lineTo(r.right, y);
     }
     for (var x = r.left + step; x < r.right; x += step) {
-      vLine(x);
+      path
+        ..moveTo(x, r.top)
+        ..lineTo(x, r.bottom);
     }
+    canvas.drawPath(path, paint);
   }
 
   /// Table with column fractions and row height; optional header labels.
@@ -123,12 +137,17 @@ void paintPaper(
     case PaperTemplate.grid:
       gridLines(s);
     case PaperTemplate.dots:
-      paint.style = PaintingStyle.fill;
+      final dotPaint = Paint()
+        ..color = paint.color
+        ..strokeWidth = 2.8
+        ..strokeCap = StrokeCap.round;
+      final pts = <Offset>[];
       for (var y = r.top + s; y < r.bottom; y += s) {
         for (var x = r.left + s; x < r.right; x += s) {
-          canvas.drawCircle(Offset(x, y), 1.4, paint);
+          pts.add(Offset(x, y));
         }
       }
+      canvas.drawPoints(ui.PointMode.points, pts, dotPaint);
     case PaperTemplate.cornell:
       final cueX = r.left + r.width * 0.28;
       final summaryY = r.bottom - r.height * 0.18;
@@ -1147,6 +1166,7 @@ class PagePainter extends CustomPainter {
     this.hiddenLayerKinds = const {},
     this.dimLayerKinds = const {},
     this.compareStrokes = const [],
+    this.revision = 0,
   });
 
   final NotePage page;
@@ -1184,8 +1204,17 @@ class PagePainter extends CustomPainter {
   /// Archived answer-attempt strokes drawn faintly for comparison.
   final List<Stroke> compareStrokes;
 
+  /// Bumped by the editor whenever page content changes. Lets
+  /// shouldRepaint skip the full-page repaint on unrelated rebuilds
+  /// (toolbar state, window drags) while still repainting on edits.
+  final int revision;
+
+  Map<String, PageLayer>? _layerMap;
+  PageLayer? _layer(String id) =>
+      (_layerMap ??= {for (final l in page.layers) l.id: l})[id];
+
   bool _layerShown(String layerId) {
-    final layer = page.layerById(layerId);
+    final layer = _layer(layerId);
     if (layer == null) return true;
     if (!layer.visible) return false;
     if (hiddenLayerKinds.contains(layer.kind)) return false;
@@ -1193,14 +1222,16 @@ class PagePainter extends CustomPainter {
   }
 
   double _layerAlpha(String layerId) {
-    final layer = page.layerById(layerId);
+    final layer = _layer(layerId);
     var a = layer?.opacity ?? 1;
     if (layer != null && dimLayerKinds.contains(layer.kind)) a *= 0.25;
     return a;
   }
 
+  Rect? _visibleInflated;
   bool _visible(Rect r) =>
-      visibleRect == null || r.overlaps(visibleRect!.inflate(80));
+      visibleRect == null ||
+      r.overlaps(_visibleInflated ??= visibleRect!.inflate(80));
 
   static bool isReddish(int colorValue) =>
       isHiddenColor(colorValue, 0xFFE05252);
@@ -1230,6 +1261,33 @@ class PagePainter extends CustomPainter {
     );
     paintStroke(canvas, s);
     canvas.restore();
+  }
+
+  /// Text layout is repeated on every repaint; cache laid-out painters
+  /// keyed by everything that affects layout/appearance.
+  static final Map<String, TextPainter> _textCache = {};
+
+  TextPainter _cachedTextPainter(TextItem t, double alpha, double available) {
+    final width = textBoxWidth(t, available);
+    final key =
+        '${t.id}|${t.text}|${t.size}|${t.bold}|${t.italic}|'
+        '${t.underline}|${t.align}|${t.fontFamily}|${t.colorValue}|'
+        '${t.bullet}|${t.math}|${t.letterSpacing}|${t.lineHeight}|'
+        '$alpha|$width';
+    final hit = _textCache[key];
+    if (hit != null) return hit;
+    if (_textCache.length > 512) _textCache.clear();
+    final style = textItemStyle(t);
+    final tp = TextPainter(
+      text: TextSpan(
+        text: displayText(t),
+        style: style.copyWith(color: style.color?.withValues(alpha: alpha)),
+      ),
+      textDirection: TextDirection.ltr,
+      textAlign: textItemAlign(t),
+    )..layout(maxWidth: width);
+    _textCache[key] = tp;
+    return tp;
   }
 
   @override
@@ -1416,39 +1474,29 @@ class PagePainter extends CustomPainter {
       paintManuscriptText(canvas, size, page);
     }
 
-    // Highlighters under other ink.
+    // Collect visible strokes once (layer/bounds resolved a single
+    // time), then paint highlighters under other ink.
+    final visibleStrokes = <(Stroke, double)>[];
     for (final s in page.strokes) {
-      if (!_layerShown(page.layerIdForStroke(s))) continue;
-      if (s.pen == PenType.highlighter &&
-          _visible(
-            Rect.fromLTRB(
-              s.bounds.left,
-              s.bounds.top,
-              s.bounds.right,
-              s.bounds.bottom,
-            ),
-          )) {
-        _paintWithAlpha(canvas, s, _layerAlpha(page.layerIdForStroke(s)));
-      }
-    }
-    for (final s in page.strokes) {
-      if (s.pen == PenType.highlighter) continue;
-      if (!_layerShown(page.layerIdForStroke(s))) continue;
-      if (!_visible(
-        Rect.fromLTRB(
-          s.bounds.left,
-          s.bounds.top,
-          s.bounds.right,
-          s.bounds.bottom,
-        ),
-      ))
+      final layerId = page.layerIdForStroke(s);
+      if (!_layerShown(layerId)) continue;
+      final b = s.bounds;
+      if (!_visible(Rect.fromLTRB(b.left, b.top, b.right, b.bottom))) {
         continue;
+      }
+      visibleStrokes.add((s, _layerAlpha(layerId)));
+    }
+    for (final (s, alpha) in visibleStrokes) {
+      if (s.pen == PenType.highlighter) _paintWithAlpha(canvas, s, alpha);
+    }
+    for (final (s, alpha) in visibleStrokes) {
+      if (s.pen == PenType.highlighter) continue;
       if (redSheet &&
           isHiddenColor(s.colorValue, hideColorValue) &&
           !revealedIds.contains(s.id)) {
         continue; // hidden by the red sheet
       }
-      _paintWithAlpha(canvas, s, _layerAlpha(page.layerIdForStroke(s)));
+      _paintWithAlpha(canvas, s, alpha);
       if (highlightedStrokeIds.contains(s.id)) {
         final b = s.bounds;
         canvas.drawRect(
@@ -1485,16 +1533,7 @@ class PagePainter extends CustomPainter {
       }
       final available = (size.width - t.x).clamp(40, double.infinity);
       final alpha = _layerAlpha(page.layerIdForText(t));
-      final tp = TextPainter(
-        text: TextSpan(
-          text: displayText(t),
-          style: textItemStyle(
-            t,
-          ).copyWith(color: textItemStyle(t).color?.withValues(alpha: alpha)),
-        ),
-        textDirection: TextDirection.ltr,
-        textAlign: textItemAlign(t),
-      )..layout(maxWidth: textBoxWidth(t, available.toDouble()));
+      final tp = _cachedTextPainter(t, alpha, available.toDouble());
       tp.paint(canvas, Offset(t.x, t.y));
     }
 
@@ -1504,7 +1543,16 @@ class PagePainter extends CustomPainter {
       if (!_layerShown(page.layerIdForMask(m))) continue;
       final rect = Rect.fromLTWH(m.x, m.y, m.width, m.height);
       if (!_visible(rect)) continue;
-      if (redSheet && !revealedIds.contains(m.id)) {
+      if (m.tape) {
+        // Masking-tape mask: translucent tape strip, opaque enough to
+        // hide the answer in sheet mode, see-through while editing.
+        MaskingTapePainter.paintTape(
+          canvas,
+          rect,
+          Color(m.colorValue),
+          alpha: redSheet && !revealedIds.contains(m.id) ? 0.92 : 0.55,
+        );
+      } else if (redSheet && !revealedIds.contains(m.id)) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(rect, const Radius.circular(6)),
           Paint()..color = Color(m.colorValue),
@@ -1540,7 +1588,23 @@ class PagePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(PagePainter old) => true;
+  bool shouldRepaint(PagePainter old) =>
+      revision != old.revision ||
+      !identical(page, old.page) ||
+      !identical(pdfImage, old.pdfImage) ||
+      !identical(templateImage, old.templateImage) ||
+      !identical(customBgImage, old.customBgImage) ||
+      !identical(liveStroke, old.liveStroke) ||
+      !identical(lassoPolygon, old.lassoPolygon) ||
+      redSheet != old.redSheet ||
+      hideColorValue != old.hideColorValue ||
+      visibleRect != old.visibleRect ||
+      selectedStrokeIds.length != old.selectedStrokeIds.length ||
+      revealedIds.length != old.revealedIds.length ||
+      highlightedStrokeIds.length != old.highlightedStrokeIds.length ||
+      hiddenLayerKinds.length != old.hiddenLayerKinds.length ||
+      dimLayerKinds.length != old.dimLayerKinds.length ||
+      compareStrokes.length != old.compareStrokes.length;
 }
 
 /// Live layer painted above the (cached) page surface while drawing:
@@ -1571,7 +1635,12 @@ class LiveInkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(LiveInkPainter old) => true;
+  bool shouldRepaint(LiveInkPainter old) =>
+      !identical(liveStroke, old.liveStroke) ||
+      (liveStroke?.points.length ?? 0) !=
+          (old.liveStroke?.points.length ?? 0) ||
+      !identical(lassoPolygon, old.lassoPolygon) ||
+      (lassoPolygon?.length ?? 0) != (old.lassoPolygon?.length ?? 0);
 }
 
 /// Draw the manuscript composition text for [page]'s sheet: vertical
